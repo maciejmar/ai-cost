@@ -28,7 +28,7 @@ export default function DashLayout({ children }: { children: React.ReactNode }) 
   }, [router]);
 
   if (!user) {
-    return <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">Ładowanie…</div>;
+    return <div className="dashboard-canvas flex min-h-screen items-center justify-center text-sm text-muted-foreground">Ładowanie…</div>;
   }
 
   return (
@@ -50,8 +50,8 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="flex shrink-0 flex-col gap-1 border-b border-border bg-surface p-3 md:w-56 md:border-b-0 md:border-r">
-        <div className="px-2 pb-3 pt-1 text-sm font-semibold">AIGateway-X</div>
+      <aside className="gradient-card flex shrink-0 flex-col gap-1 border-b p-3 md:w-56 md:border-b-0 md:border-r">
+        <div className="brand-name px-2 pb-3 pt-1 text-sm font-semibold">AIGateway-X</div>
         <nav className="flex gap-1 overflow-x-auto md:flex-col">
           {NAV.map(({ href, label, icon: Icon }) => (
             <Link
@@ -87,7 +87,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </aside>
-      <main className="min-w-0 flex-1 p-4 md:p-8">{children}</main>
+      <main className="dashboard-canvas min-w-0 flex-1 p-4 md:p-8">{children}</main>
     </div>
   );
 }

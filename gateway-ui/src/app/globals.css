@@ -72,8 +72,46 @@
 }
 
 body {
-  background: rgb(var(--background));
+  background-color: #000000;
+  isolation: isolate;
   color: rgb(var(--foreground));
+}
+
+.pixel-background {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: -1;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.dashboard-canvas {
+  background-color: rgb(var(--background) / 0.78);
+}
+
+.gradient-card {
+  --surface: 34 28 23;
+  --foreground: 242 239 232;
+  --muted: 56 45 35;
+  --muted-foreground: 197 185 169;
+  --border: 75 62 49;
+  --primary: 113 166 255;
+  --good: 122 210 157;
+  --warning: 255 196 101;
+  --destructive: 255 125 125;
+  --viz-surface: #080706;
+  --viz-grid: #3c3026;
+  --viz-axis: #b9aa95;
+  --viz-track: #281f17;
+  color-scheme: dark;
+  color: rgb(var(--foreground));
+  border-color: rgb(var(--border) / 0.72);
+  background: linear-gradient(180deg, #3b3027 0%, #241c16 48%, #0b0907 84%, #000000 100%);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.2);
+}
+
+.brand-name {
+  color: #eb441a;
 }
 
 .tabular { font-variant-numeric: tabular-nums; }

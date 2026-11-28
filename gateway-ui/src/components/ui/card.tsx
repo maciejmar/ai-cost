@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   // min-w-0: karta w siatce nie rozpycha strony szeroką tabelą (tabela przewija się wewnątrz)
-  return <div className={cn("min-w-0 rounded-lg border border-border bg-surface", className)} {...props} />;
+  return <div className={cn("gradient-card min-w-0 rounded-lg border", className)} {...props} />;
 }
 
 export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

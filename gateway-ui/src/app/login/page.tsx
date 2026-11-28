@@ -33,7 +33,7 @@ export default function LoginPage() {
     <main className="flex min-h-screen items-center justify-center px-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle className="text-base">AIGateway-X</CardTitle>
+          <CardTitle className="brand-name text-base">AIGateway-X</CardTitle>
           <CardDescription>
             {mode === "login" ? "Zaloguj się do panelu bramki." : "Pierwsze konto zostaje administratorem."}
           </CardDescription>
