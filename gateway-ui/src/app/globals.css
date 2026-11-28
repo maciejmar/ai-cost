@@ -114,4 +114,8 @@ body {
   color: #eb441a;
 }
 
+.brand-logo {
+  filter: brightness(0) invert(1);
+}
+
 .tabular { font-variant-numeric: tabular-nums; }
