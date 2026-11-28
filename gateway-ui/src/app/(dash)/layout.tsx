@@ -58,6 +58,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           width={67}
           height={96}
           className="brand-logo mx-2 mb-2 mt-1 h-auto w-12"
+          unoptimized
           priority
         />
         <div className="brand-name px-2 pb-3 pt-1 text-sm font-semibold">AIGateway-X</div>
