@@ -40,6 +40,7 @@ export default function LoginPage() {
             width={67}
             height={96}
             className="brand-logo mb-1 h-auto w-14"
+            unoptimized
             priority
           />
           <CardTitle className="brand-name text-base">AIGateway-X</CardTitle>
