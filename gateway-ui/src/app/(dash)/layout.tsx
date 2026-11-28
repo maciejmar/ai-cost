@@ -1,6 +1,7 @@
 "use client";
 
 import { BarChart3, Boxes, Gauge, KeyRound, LogOut, Route, Tags } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -51,6 +52,14 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="gradient-card flex shrink-0 flex-col gap-1 border-b p-3 md:w-56 md:border-b-0 md:border-r">
+        <Image
+          src="/webabylogo-mark.png"
+          alt="Webaby"
+          width={67}
+          height={96}
+          className="brand-logo mx-2 mb-2 mt-1 h-auto w-12"
+          priority
+        />
         <div className="brand-name px-2 pb-3 pt-1 text-sm font-semibold">AIGateway-X</div>
         <nav className="flex gap-1 overflow-x-auto md:flex-col">
           {NAV.map(({ href, label, icon: Icon }) => (
