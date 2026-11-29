@@ -84,6 +84,7 @@ export default function SubscriptionsPage() {
         <ul className="mt-2 list-inside list-disc space-y-1">
           <li><strong className="text-foreground">OpenAI Business:</strong> utwórz osobny <a className="underline" href="https://platform.openai.com/settings/organization/admin-keys" target="_blank" rel="noreferrer">Admin API key</a> dla połączonej organizacji. To nie jest klucz do zapytań modelowych.</li>
           <li><strong className="text-foreground">Anthropic:</strong> użyj klucza raportowego organizacji Claude Console; <a className="underline" href="https://platform.claude.com/docs/en/manage-claude/admin-api-keys#create-a-key-for-a-claude-console-organization" target="_blank" rel="noreferrer">instrukcja utworzenia</a>.</li>
+          <li>Raporty Business i Anthropic obejmują wyłącznie API organizacji, nie użycie ChatGPT Business, Claude.ai ani Claude Code.</li>
           <li>Wpisz pulę i datę początku bieżącego cyklu z Billing, aby zobaczyć szacowane saldo. Raporty użycia/kosztu nie zawierają bieżącego salda dostawcy.</li>
           <li><strong className="text-foreground">ChatGPT Plus:</strong> pełne zużycie konta sprawdzisz w Settings → Usage; oficjalny interfejs nie udostępnia go temu dashboardowi.</li>
         </ul>
