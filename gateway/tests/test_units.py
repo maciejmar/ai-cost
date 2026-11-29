@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from app import catalog
+from app import ledger
 from app.ledger import calculate_cost
 from app.limits import period_bounds
 from app.providers.anthropic import to_anthropic_request, to_openai_response, translate_stream
@@ -197,6 +198,28 @@ def test_cost_calculation():
     cost = calculate_cost(price, Usage(1_000_000, 100_000, 500_000, 0))
     assert cost == Decimal("3.1")
     assert calculate_cost(None, Usage(10, 10)) == 0
+
+
+@pytest.mark.asyncio
+async def test_pricing_loads_on_cold_start_before_ttl(monkeypatch):
+    class FakePool:
+        async def fetch(self, _query):
+            return [{
+                "model": "claude-haiku-5-5",
+                "input_per_mtok": Decimal("0.1"),
+                "output_per_mtok": Decimal("0.5"),
+                "cached_input_per_mtok": Decimal("0.01"),
+                "cache_write_per_mtok": Decimal("0.125"),
+            }]
+
+    monkeypatch.setattr(ledger.db, "pool", lambda: FakePool())
+    monkeypatch.setattr(ledger.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(ledger, "_pricing", {})
+    monkeypatch.setattr(ledger, "_pricing_loaded_at", None)
+
+    prices = await ledger.pricing()
+
+    assert "claude-haiku-5-5" in prices
 
 
 def test_period_bounds():

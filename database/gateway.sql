@@ -26,6 +26,20 @@ CREATE TABLE IF NOT EXISTS gw_provider_credentials (
     UNIQUE (user_id, provider_name)
 );
 
+-- ─── KLUCZE DO RAPORTÓW ORGANIZACJI (osobne od kluczy inference) ───────────
+CREATE TABLE IF NOT EXISTS gw_provider_usage_credentials (
+    id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id             UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    provider_name       TEXT NOT NULL CHECK (provider_name IN ('openai', 'anthropic')),
+    display_name        TEXT NOT NULL,
+    encrypted_api_key   TEXT NOT NULL,
+    key_hint            TEXT NOT NULL,
+    credit_grant_usd    NUMERIC(12, 2),
+    cycle_start         DATE,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (user_id, provider_name)
+);
+
 -- ─── APLIKACJE (agenci korzystający z bramki) ─────────────────────────────
 
 CREATE TABLE IF NOT EXISTS gw_applications (

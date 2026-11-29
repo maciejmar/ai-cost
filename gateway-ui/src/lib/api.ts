@@ -108,3 +108,38 @@ export type Price = {
   cache_write_per_mtok: number;
   updated_at: string;
 };
+
+export type SubscriptionUsageCredential = {
+  provider_name: "openai" | "anthropic";
+  display_name: string;
+  key_hint: string;
+  credit_grant_usd: number | null;
+  cycle_start: string | null;
+  created_at: string;
+};
+
+export type SubscriptionUsageReport = {
+  provider: "openai" | "anthropic";
+  account: string;
+  status: "ok" | "error";
+  message?: string;
+  period_start: string;
+  period_end: string;
+  period_source: string;
+  tokens?: number;
+  credit_usage_tokens?: number;
+  requests?: number;
+  cost_usd?: number;
+  credit_usage_usd?: number;
+  credit_grant_usd: number | null;
+  credit_remaining_estimate_usd?: number | null;
+  cost_basis?: string;
+  billing_url: string;
+};
+
+export type SubscriptionUsageReports = {
+  period_days: number;
+  fetched_at: string;
+  reports: SubscriptionUsageReport[];
+  balance_note: string;
+};
