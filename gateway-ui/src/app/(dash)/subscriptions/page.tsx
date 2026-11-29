@@ -28,8 +28,10 @@ type UsageReport = {
   period_end: string;
   period_source: string;
   tokens?: number;
+  credit_usage_tokens?: number;
   requests?: number;
   cost_usd?: number;
+  credit_usage_usd?: number;
   credit_grant_usd: number | null;
   credit_remaining_estimate_usd?: number | null;
   cost_basis?: string;
@@ -39,7 +41,7 @@ type Reports = { reports: UsageReport[]; balance_note: string; fetched_at: strin
 
 const ACCOUNT_META: Record<Provider, { title: string; hint: string }> = {
   openai: { title: "OpenAI Business — API credits", hint: "Klucz raportowy organizacji API; nie służy do wysyłania zapytań modelowych." },
-  anthropic: { title: "Anthropic Console — API usage", hint: "Klucz raportowy organizacji Claude Console; miesięczne kredyty zależą od planu i połączenia organizacji." },
+  anthropic: { title: "Anthropic Console — usage", hint: "Raport Usage and Cost Analytics organizacji Claude Console; uprawnione do kredytów API produkty są rozliczane osobno." },
 };
 
 export default function SubscriptionsPage() {
@@ -84,7 +86,7 @@ export default function SubscriptionsPage() {
         <ul className="mt-2 list-inside list-disc space-y-1">
           <li><strong className="text-foreground">OpenAI Business:</strong> utwórz osobny <a className="underline" href="https://platform.openai.com/settings/organization/admin-keys" target="_blank" rel="noreferrer">Admin API key</a> dla połączonej organizacji. To nie jest klucz do zapytań modelowych.</li>
           <li><strong className="text-foreground">Anthropic:</strong> użyj klucza raportowego organizacji Claude Console; <a className="underline" href="https://platform.claude.com/docs/en/manage-claude/admin-api-keys#create-a-key-for-a-claude-console-organization" target="_blank" rel="noreferrer">instrukcja utworzenia</a>.</li>
-          <li>Raporty Business i Anthropic obejmują wyłącznie API organizacji, nie użycie ChatGPT Business, Claude.ai ani Claude Code.</li>
+          <li>OpenAI Business pokazuje połączoną organizację API, nie czat Business. Anthropic pokazuje produkty raportowane dla Console; szacunek puli pomija interaktywne Claude Code i Claude apps. Użycie przez API-key z Claude Agent SDK lub <code>claude -p</code> może być rozliczane z połączonej organizacji.</li>
           <li>Wpisz pulę i datę początku bieżącego cyklu z Billing, aby zobaczyć szacowane saldo. Raporty użycia/kosztu nie zawierają bieżącego salda dostawcy.</li>
           <li><strong className="text-foreground">ChatGPT Plus:</strong> pełne zużycie konta sprawdzisz w Settings → Usage; oficjalny interfejs nie udostępnia go temu dashboardowi.</li>
         </ul>
@@ -188,14 +190,16 @@ function UsageAccountCard({
           {ACCOUNT_META[provider].title}
           {credential ? <Badge tone="good"><Lock className="h-3 w-3" /> {credential.key_hint}</Badge> : <Badge tone="warning">brak klucza raportowego</Badge>}
         </CardTitle>
-        <CardDescription>{ACCOUNT_META[provider].hint} Raport obejmuje użycie API całej organizacji, również spoza AIGateway-X.{provider === "anthropic" ? " Miesięczne kredyty planu są dla Max, Ultra lub Team, po połączeniu organizacji; Pro się nie kwalifikuje." : ""}</CardDescription>
+        <CardDescription>{ACCOUNT_META[provider].hint} Raport obejmuje użycie całej organizacji raportowane przez dostawcę, także spoza AIGateway-X.{provider === "anthropic" ? " Miesięczne kredyty API są dla Max, Ultra lub Team po połączeniu organizacji; Pro się nie kwalifikuje." : ""}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         {report?.status === "ok" ? (
           <div className="grid grid-cols-2 gap-3 rounded-md border border-border p-3 text-sm">
-            <Metric label="Tokeny API" value={int(report.tokens ?? 0)} />
+            <Metric label="Tokeny organizacji" value={int(report.tokens ?? 0)} />
+            <Metric label="Tokeny w puli API" value={int(report.credit_usage_tokens ?? report.tokens ?? 0)} />
             <Metric label="Zapytania API" value={int(report.requests ?? 0)} />
-            <Metric label="Koszt API" value={money(report.cost_usd ?? 0, "USD", 1)} />
+            <Metric label="Koszt organizacji" value={money(report.cost_usd ?? 0, "USD", 1)} />
+            <Metric label="Zużycie puli API" value={money(report.credit_usage_usd ?? report.cost_usd ?? 0, "USD", 1)} />
             <Metric label="Szacowane saldo" value={report.credit_remaining_estimate_usd == null ? "—" : money(report.credit_remaining_estimate_usd, "USD", 1)} />
             <p className="col-span-2 text-xs text-muted-foreground">Okres: {new Date(report.period_start).toLocaleDateString("pl-PL")} – {new Date(report.period_end).toLocaleDateString("pl-PL")} ({report.period_source === "configured_cycle_start" ? "ustawiony cykl" : "ostatnie 30 dni"}). {report.cost_basis}. Szacunek, nie saldo odczytane z Billing.</p>
             <a className="col-span-2 inline-flex items-center gap-1 text-xs underline" href={report.billing_url} target="_blank" rel="noreferrer">Sprawdź faktyczne saldo w Billing <ExternalLink className="h-3 w-3" /></a>

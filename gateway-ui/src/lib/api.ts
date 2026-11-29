@@ -127,8 +127,10 @@ export type SubscriptionUsageReport = {
   period_end: string;
   period_source: string;
   tokens?: number;
+  credit_usage_tokens?: number;
   requests?: number;
   cost_usd?: number;
+  credit_usage_usd?: number;
   credit_grant_usd: number | null;
   credit_remaining_estimate_usd?: number | null;
   cost_basis?: string;

@@ -13,6 +13,12 @@ ANTHROPIC_USAGE_URL = "https://api.anthropic.com/v1/organizations/analytics/usag
 ANTHROPIC_COST_URL = "https://api.anthropic.com/v1/organizations/analytics/cost"
 ANTHROPIC_VERSION = "2026-10-21"
 ANTHROPIC_BETA = "analytics-usage-cost-2026-08-24"
+ANTHROPIC_API_CREDIT_PRODUCTS = (
+    "claude_console",
+    "managed_agents_api",
+    "message_batches_api",
+    "messages_api",
+)
 
 
 def split_anthropic_range(starting_at: str, ending_at: str) -> list[tuple[str, str]]:
@@ -150,10 +156,14 @@ async def _anthropic_report(
     api_key: str,
     starting_at: str,
     ending_at: str,
+    products: tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
+    params: dict[str, str | list[str]] = {"starting_at": starting_at, "ending_at": ending_at}
+    if products:
+        params["products[]"] = list(products)
     response = await client.get(
         url,
-        params={"starting_at": starting_at, "ending_at": ending_at},
+        params=params,
         headers={
             "x-api-key": api_key,
             "anthropic-version": ANTHROPIC_VERSION,
@@ -172,12 +182,24 @@ async def fetch_anthropic_organization_usage(
 ) -> dict[str, Any]:
     usage_pages = []
     cost_pages = []
+    credit_usage_pages = []
+    credit_cost_pages = []
     for window_start, window_end in split_anthropic_range(starting_at, ending_at):
         usage_pages.extend(await _anthropic_report(client, ANTHROPIC_USAGE_URL, api_key, window_start, window_end))
         cost_pages.extend(await _anthropic_report(client, ANTHROPIC_COST_URL, api_key, window_start, window_end))
+        credit_usage_pages.extend(await _anthropic_report(
+            client, ANTHROPIC_USAGE_URL, api_key, window_start, window_end, ANTHROPIC_API_CREDIT_PRODUCTS,
+        ))
+        credit_cost_pages.extend(await _anthropic_report(
+            client, ANTHROPIC_COST_URL, api_key, window_start, window_end, ANTHROPIC_API_CREDIT_PRODUCTS,
+        ))
+    credit_usage = aggregate_anthropic_usage(credit_usage_pages)
     return {
         "provider": "anthropic",
         **aggregate_anthropic_usage(usage_pages),
         "cost_usd": aggregate_anthropic_cost(cost_pages),
+        "credit_eligible_tokens": credit_usage["tokens"],
+        "credit_eligible_requests": credit_usage["requests"],
+        "credit_eligible_cost_usd": aggregate_anthropic_cost(credit_cost_pages),
         "cost_basis": "organization API cost before credits",
     }

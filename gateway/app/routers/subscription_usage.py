@@ -152,15 +152,19 @@ async def get_usage_reports(
                     )
                     token_count = data["tokens"]
                 cost = data["cost_usd"]
+                credit_usage_cost = data.get("credit_eligible_cost_usd", cost)
+                credit_usage_tokens = data.get("credit_eligible_tokens", token_count)
                 grant = Decimal(str(row["credit_grant_usd"])) if row["credit_grant_usd"] is not None else None
-                remaining = estimate_remaining_credits(grant, cost)
+                remaining = estimate_remaining_credits(grant, credit_usage_cost)
                 report.update(
                     status="ok",
                     tokens=token_count,
+                    credit_usage_tokens=credit_usage_tokens,
                     input_tokens=data.get("input_tokens"),
                     output_tokens=data.get("output_tokens"),
                     requests=data["requests"],
                     cost_usd=float(cost),
+                    credit_usage_usd=float(credit_usage_cost),
                     credit_remaining_estimate_usd=float(remaining) if remaining is not None else None,
                     cost_basis=data["cost_basis"],
                     fetched_at=now.isoformat(),

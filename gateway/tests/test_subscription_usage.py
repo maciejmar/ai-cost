@@ -118,6 +118,9 @@ async def test_anthropic_report_uses_analytics_headers_and_converts_cents():
         "tokens": 90,
         "requests": 3,
         "cost_usd": Decimal("1"),
+        "credit_eligible_tokens": 90,
+        "credit_eligible_requests": 3,
+        "credit_eligible_cost_usd": Decimal("1"),
         "cost_basis": "organization API cost before credits",
     }
     assert all(request.headers["x-api-key"] == "analytics-secret" for request in requests)
@@ -144,8 +147,49 @@ async def test_anthropic_report_splits_ranges_longer_than_31_days():
     assert report["tokens"] == 20
     assert report["requests"] == 2
     assert report["cost_usd"] == Decimal("2")
-    assert len(requests) == 4
+    assert report["credit_eligible_tokens"] == 20
+    assert report["credit_eligible_cost_usd"] == Decimal("2")
+    assert len(requests) == 8
     for request in requests:
         start = datetime.fromisoformat(request.url.params["starting_at"].replace("Z", "+00:00"))
         end = datetime.fromisoformat(request.url.params["ending_at"].replace("Z", "+00:00"))
         assert end - start <= timedelta(days=31)
+
+
+@pytest.mark.asyncio
+async def test_anthropic_report_separates_api_credit_usage_from_other_products():
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        eligible_products = request.url.params.get_list("products[]")
+        if request.url.path.endswith("/usage"):
+            tokens, count = (60, 2) if eligible_products else (100, 5)
+            payload = {"data": [{"usage": {"total_tokens": tokens, "requests": count}}]}
+        else:
+            cents = "50.000000" if eligible_products else "250.000000"
+            payload = {"data": [{"cost": {"amount": cents, "currency": "USD"}}]}
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        report = await fetch_anthropic_organization_usage(
+            client, "analytics-secret", "2026-11-01T00:00:00Z", "2026-11-28T00:00:00Z",
+        )
+
+    assert report["tokens"] == 100
+    assert report["requests"] == 5
+    assert report["cost_usd"] == Decimal("2.5")
+    assert report["credit_eligible_tokens"] == 60
+    assert report["credit_eligible_cost_usd"] == Decimal("0.5")
+    assert len(requests) == 4
+    requested_products = {
+        product
+        for request in requests
+        for product in request.url.params.get_list("products[]")
+    }
+    assert requested_products == {
+        "claude_console",
+        "managed_agents_api",
+        "message_batches_api",
+        "messages_api",
+    }

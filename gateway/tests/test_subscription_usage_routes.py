@@ -115,10 +115,13 @@ async def test_reports_route_returns_provider_usage_and_estimated_credit(monkeyp
     real_async_client = httpx.AsyncClient
 
     def respond(request):
+        eligible_products = request.url.params.get_list("products[]")
         if request.url.path.endswith("/usage"):
-            payload = {"data": [{"usage": {"total_tokens": 200, "requests": 4}}]}
+            tokens, requests = (120, 3) if eligible_products else (200, 4)
+            payload = {"data": [{"usage": {"total_tokens": tokens, "requests": requests}}]}
         else:
-            payload = {"data": [{"cost": {"amount": "250.000000", "currency": "USD"}}]}
+            cents = "100.000000" if eligible_products else "250.000000"
+            payload = {"data": [{"cost": {"amount": cents, "currency": "USD"}}]}
         return httpx.Response(200, json=payload)
 
     monkeypatch.setattr(
@@ -139,5 +142,7 @@ async def test_reports_route_returns_provider_usage_and_estimated_credit(monkeyp
     assert report["tokens"] == 200
     assert report["requests"] == 4
     assert report["cost_usd"] == 2.5
-    assert report["credit_remaining_estimate_usd"] == 7.5
+    assert report["credit_usage_tokens"] == 120
+    assert report["credit_usage_usd"] == 1.0
+    assert report["credit_remaining_estimate_usd"] == 9.0
     assert report["period_start"].startswith("2026-11-01")
