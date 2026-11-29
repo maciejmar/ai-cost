@@ -21,7 +21,8 @@ export IMAGE_PREFIX="${IMAGE_PREFIX:-ghcr.io/maciejmar/ai-cost}"
 env_value() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | sed 's/[[:space:]]#.*$//; s/[[:space:]]*$//'; }
 GATEWAY_PORT="$(env_value GATEWAY_HOST_PORT)"; GATEWAY_PORT="${GATEWAY_PORT:-8090}"
 UI_PORT="$(env_value GATEWAY_UI_HOST_PORT)";   UI_PORT="${UI_PORT:-3100}"
-COMPOSE=(docker compose -f docker-compose.webaby.yml --env-file "$ENV_FILE" --profile gateway)
+# Keep deployment attached to the existing ai-cost project, not the compose file's agentic-ai-os name.
+COMPOSE=(docker compose --project-name ai-cost -f docker-compose.webaby.yml --env-file "$ENV_FILE" --profile gateway)
 SERVICES=(gateway gateway-ui)
 STATE_DIR=.deploy
 mkdir -p "$STATE_DIR"
