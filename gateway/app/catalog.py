@@ -35,6 +35,7 @@ class Catalog:
     models:              dict[str, ModelSpec]
     aliases:             dict[str, str]
     strategies:          dict[str, list[str]]
+    default_model:       str | None
     smart_threshold:     float
     balanced_threshold:  float
     soft_limit_strategy: str
@@ -63,10 +64,14 @@ def get_catalog() -> Catalog:
         for name, m in raw["models"].items()
     }
     auto = raw.get("auto", {})
+    default_model = raw.get("default_model")
+    if default_model is not None and default_model not in models:
+        raise ValueError(f"Unknown default model: {default_model}")
     return Catalog(
         models=models,
         aliases=raw.get("aliases") or {},
         strategies=raw["strategies"],
+        default_model=default_model,
         smart_threshold=float(auto.get("smart_threshold", 0.6)),
         balanced_threshold=float(auto.get("balanced_threshold", 0.3)),
         soft_limit_strategy=raw.get("soft_limit_strategy", "cheap"),
@@ -165,6 +170,7 @@ def resolve_plan(
     cat = get_catalog()
     requested = model
     model = cat.aliases.get(model, model) if model else model
+    auto_request = not model or model in AUTO_MODEL_NAMES
 
     # Konkretny model → on + jego odpowiedniki (chyba że wymuszono tańszy tier)
     if model and model not in AUTO_MODEL_NAMES and not force_strategy:
@@ -192,6 +198,8 @@ def resolve_plan(
     names = cat.strategies.get(tier)
     if not names:
         raise ValueError(f"Unknown strategy: {tier}")
+    if auto_request and not force_strategy and cat.default_model:
+        names = [cat.default_model, *[name for name in names if name != cat.default_model]]
     return RoutingPlan(
         candidates=[cat.models[n] for n in names if n in cat.models],
         strategy=tier,

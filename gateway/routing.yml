@@ -40,6 +40,10 @@ models:
     provider: openai
     upstream_model: gpt-4o-mini
     equivalents: [claude-haiku-5-5, ollama-mistral]
+  gpt-6-sol:
+    provider: openai
+    upstream_model: gpt-6-sol
+    equivalents: [claude-sonnet-5-5, gpt-4.1, gpt-4o]
   # Lokalne modele przez istniejący LiteLLM (serwer GPU, gpu/litellm/litellm_config.yml)
   ollama-mistral:
     provider: litellm
@@ -55,6 +59,9 @@ aliases:
   claude-opus-4:   claude-opus-5-5
   claude-sonnet-4: claude-sonnet-5-5
   claude-haiku-4:  claude-haiku-5-5
+
+# Primary model for automatic gateway requests. Soft-quota forced tiers keep their cheaper order.
+default_model: gpt-6-sol
 
 strategies:
   smart:    [claude-opus-5-5, gpt-4.1, claude-sonnet-5-5]

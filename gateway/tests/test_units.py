@@ -23,7 +23,7 @@ def user(text):
 def test_simple_prompt_routes_cheap():
     plan = catalog.resolve_plan(model=None, strategy="auto", messages=user("Extract the email address as JSON: Jan, jan@x.pl"))
     assert plan.strategy == "cheap"
-    assert plan.candidates[0].name == "claude-haiku-5-5"
+    assert plan.candidates[0].name == "gpt-6-sol"
 
 
 def test_complex_prompt_routes_smart():
@@ -31,7 +31,41 @@ def test_complex_prompt_routes_smart():
               "Explain why.\n```python\nclass A: pass\n```")
     plan = catalog.resolve_plan(model="auto", strategy="auto", messages=user(prompt))
     assert plan.strategy == "smart", plan.reasons
-    assert plan.candidates[0].name == "claude-opus-5-5"
+    assert plan.candidates[0].name == "gpt-6-sol"
+
+
+@pytest.mark.parametrize("strategy", ["cheap", "balanced", "fast", "smart"])
+def test_gpt_6_sol_is_primary_for_every_strategy(strategy):
+    plan = catalog.resolve_plan(model="auto", strategy=strategy, messages=user("hi"))
+    assert plan.candidates[0].name == "gpt-6-sol"
+    assert len(plan.candidates) > 1
+
+
+def test_gpt_6_sol_maps_to_openai_chat_completions():
+    spec = catalog.get_catalog().models["gpt-6-sol"]
+    assert spec.provider == "openai"
+    assert spec.upstream_model == "gpt-6-sol"
+
+
+def test_gpt_6_sol_enables_chat_completions_tools_with_supported_effort():
+    spec = catalog.get_catalog().models["gpt-6-sol"]
+    body = {
+        "model": "gpt-6-sol",
+        "messages": user("Use the tool"),
+        "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+    }
+    assert build_body(body, spec, stream=False)["reasoning_effort"] == "none"
+
+
+def test_gpt_6_sol_normalizes_tool_effort_to_none():
+    spec = catalog.get_catalog().models["gpt-6-sol"]
+    body = {
+        "model": "gpt-6-sol",
+        "messages": user("Use the tool"),
+        "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+        "reasoning_effort": "high",
+    }
+    assert build_body(body, spec, stream=False)["reasoning_effort"] == "none"
 
 
 def test_polish_keywords_count():
@@ -52,6 +86,7 @@ def test_explicit_model_uses_equivalents_as_fallback():
 def test_soft_limit_forces_cheap_even_for_explicit_model():
     plan = catalog.resolve_plan(model="claude-opus-5-5", strategy="smart", messages=user("hi"), force_strategy="cheap")
     assert plan.strategy == "cheap"
+    assert plan.candidates[0].name == "claude-haiku-5-5"
 
 
 def test_legacy_litellm_alias():

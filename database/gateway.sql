@@ -88,6 +88,7 @@ INSERT INTO gw_model_pricing (model, provider_name, input_per_mtok, output_per_m
     ('gpt-4.1-mini',      'openai',    0.40,   1.60, 0.10,  0),
     ('gpt-4o',            'openai',    2.50,  10.00, 1.25,  0),
     ('gpt-4o-mini',       'openai',    0.15,   0.60, 0.075, 0),
+    ('gpt-6-sol',         'openai',    2.00,  10.00, 0.20,  2.50),
     ('ollama-mistral',    'litellm',   0,      0,    0,     0),
     ('ollama-llama3-70b', 'litellm',   0,      0,    0,     0)
 ON CONFLICT (model) DO NOTHING;
