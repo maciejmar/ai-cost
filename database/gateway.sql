@@ -32,6 +32,20 @@ ALTER TABLE gw_provider_credentials DROP CONSTRAINT IF EXISTS gw_provider_creden
 ALTER TABLE gw_provider_credentials
     ADD COLUMN IF NOT EXISTS billing TEXT NOT NULL DEFAULT 'api' CHECK (billing IN ('subscription', 'api'));
 
+-- ─── KLUCZE DO RAPORTÓW ORGANIZACJI (osobne od kluczy inference) ───────────
+CREATE TABLE IF NOT EXISTS gw_provider_usage_credentials (
+    id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id             UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    provider_name       TEXT NOT NULL CHECK (provider_name IN ('openai', 'anthropic')),
+    display_name        TEXT NOT NULL,
+    encrypted_api_key   TEXT NOT NULL,
+    key_hint            TEXT NOT NULL,
+    credit_grant_usd    NUMERIC(12, 2),
+    cycle_start         DATE,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (user_id, provider_name)
+);
+
 -- ─── APLIKACJE (agenci korzystający z bramki) ─────────────────────────────
 
 CREATE TABLE IF NOT EXISTS gw_applications (
@@ -80,6 +94,7 @@ INSERT INTO gw_model_pricing (model, provider_name, input_per_mtok, output_per_m
     ('gpt-4.1-mini',      'openai',    0.40,   1.60, 0.10,  0),
     ('gpt-4o',            'openai',    2.50,  10.00, 1.25,  0),
     ('gpt-4o-mini',       'openai',    0.15,   0.60, 0.075, 0),
+    ('gpt-6-sol',         'openai',    2.00,  10.00, 0.20,  2.50),
     ('ollama-mistral',    'litellm',   0,      0,    0,     0),
     ('ollama-llama3-70b', 'litellm',   0,      0,    0,     0)
 ON CONFLICT (model) DO NOTHING;

@@ -27,6 +27,9 @@ def usage_from_openai(u: dict | None) -> Usage:
 def build_body(body: dict, spec: ModelSpec, stream: bool) -> dict:
     out = {k: v for k, v in body.items() if k not in spec.drop_params}
     out["model"] = spec.upstream_model
+    if spec.upstream_model == "gpt-6-sol" and out.get("tools"):
+        # Chat Completions function calling for GPT-6 Sol requires reasoning_effort=none.
+        out["reasoning_effort"] = "none"
     if stream:
         out["stream"] = True
         # Potrzebujemy usage na końcu strumienia, żeby policzyć koszt

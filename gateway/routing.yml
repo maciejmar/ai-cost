@@ -81,6 +81,11 @@ models:
     provider: openai
     class: cheap
     tier: balanced
+  # Główny model zapytań auto (default_model) — w swoim pasie zawsze pierwszy
+  gpt-6-sol:
+    provider: openai
+    class: premium
+    tier: smart
   # Subskrypcja — nazwy modeli wg docs.z.ai (sprawdź aktualne przed wdrożeniem)
   glm-5.1:
     provider: zai
@@ -120,6 +125,10 @@ aliases:
   claude-opus-4:   claude-opus-5-5
   claude-sonnet-4: claude-sonnet-5-5
   claude-haiku-4:  claude-haiku-5-5
+
+# Główny model zapytań `auto` — pierwszy w swoim pasie (subskrypcja wciąż idzie przed kluczami API).
+# Przy wymuszonej tańszej strategii (miękki limit) nie jest preferowany.
+default_model: gpt-6-sol
 
 # Strategia → kolejność poziomów zdolności w obrębie każdego pasa
 strategies:

@@ -40,21 +40,21 @@ check(key.startswith("agx_"), "app key generated")
 
 client = OpenAI(base_url=f"{BASE}/v1", api_key=key, default_headers={"X-App-ID": "Content-Agent-01"})
 
-# 1. Prosty prompt → auto → cheap → haiku
+# 1. Prosty prompt → auto → cheap → gpt-6-sol
 raw = client.chat.completions.with_raw_response.create(
     model="auto", messages=[{"role": "user", "content": "Extract the email as JSON: jan@x.pl"}], temperature=0.3,
 )
 resp = raw.parse()
-check(raw.headers["x-gateway-model"] == "claude-haiku-5-5", f"auto/simple → {raw.headers['x-gateway-model']} (complexity {raw.headers.get('x-gateway-complexity')})")
-check(resp.choices[0].message.content == "Hello from claude", "anthropic response translated to OpenAI format")
-check(resp.usage.prompt_tokens == 1000 and resp.usage.completion_tokens == 40, "usage mapped")
+check(raw.headers["x-gateway-model"] == "gpt-6-sol", f"auto/simple → {raw.headers['x-gateway-model']} (complexity {raw.headers.get('x-gateway-complexity')})")
+check(resp.choices[0].message.content == "Hello from openai", "OpenAI response passed through")
+check(resp.usage is not None and resp.usage.prompt_tokens == 1200 and resp.usage.completion_tokens == 30, "usage mapped")
 check(float(raw.headers["x-gateway-cost-usd"]) > 0, f"cost header {raw.headers['x-gateway-cost-usd']}")
 
 # 2. Strategia smart przez nagłówek
 raw = client.chat.completions.with_raw_response.create(
     model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "smart"},
 )
-check(raw.headers["x-gateway-model"] == "claude-opus-5-5", "X-Gateway-Strategy: smart → opus")
+check(raw.headers["x-gateway-model"] == "gpt-6-sol", "X-Gateway-Strategy: smart → gpt-6-sol")
 
 # 3. Streaming (Anthropic → OpenAI SSE)
 stream = client.chat.completions.create(model="claude-sonnet-5-5", messages=[{"role": "user", "content": "hi"}],
@@ -73,7 +73,7 @@ ui.put("/api/windows/openai", json={"token_limit": 1000, "window_seconds": 3600}
 raw = client.chat.completions.with_raw_response.create(
     model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "smart"},
 )
-check(raw.headers["x-gateway-model"] == "gpt-4.1" and raw.headers["x-gateway-lane"] == "subscription"
+check(raw.headers["x-gateway-model"] == "gpt-6-sol" and raw.headers["x-gateway-lane"] == "subscription"
       and float(raw.headers["x-gateway-cost-usd"]) == 0,
       f"subscription first → {raw.headers['x-gateway-model']} ({raw.headers['x-gateway-lane']}, cost {raw.headers['x-gateway-cost-usd']})")
 raw = client.chat.completions.with_raw_response.create(
@@ -94,26 +94,26 @@ ui.patch("/api/credentials/openai", json={"billing": "api"})
 ui.put("/api/windows/openai", json={})
 ui.put("/api/windows/anthropic", json={"budget_period": "month"})
 
-# 4. Fallback: haiku zwraca 429 → gpt-4o-mini
-httpx.post(f"{FAKE}/control", json={"fail": ["claude-haiku-5-5"]})
-raw = client.chat.completions.with_raw_response.create(
-    model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "cheap"},
-)
-check(raw.headers["x-gateway-model"] == "gpt-4o-mini" and raw.headers["x-gateway-fallbacks"] == "1",
-      f"429 on haiku → fallback {raw.headers['x-gateway-model']}")
-
-# 5. Po 429 provider jest w kwarantannie — następne zapytanie od razu idzie do OpenAI (bez nowego wywołania haiku)
-before = httpx.post(f"{FAKE}/control", json={"fail": []}).json()["calls"].count("claude-haiku-5-5")
-raw = client.chat.completions.with_raw_response.create(
-    model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "cheap"},
-)
-after = httpx.post(f"{FAKE}/control", json={"fail": []}).json()["calls"].count("claude-haiku-5-5")
-check(raw.headers["x-gateway-model"] == "gpt-4o-mini" and before == after, "throttled provider skipped until reset")
-
-# 6. OpenAI streaming passthrough
+# 4. OpenAI streaming passthrough (przed testem kwarantanny OpenAI)
 text = "".join((c.choices[0].delta.content or "") for c in client.chat.completions.create(
     model="gpt-4o", messages=[{"role": "user", "content": "hi"}], stream=True) if c.choices)
 check(text == "Hello from openai", "openai stream passthrough")
+
+# 5. Fallback: gpt-6-sol zwraca 429 → Claude Haiku
+httpx.post(f"{FAKE}/control", json={"fail": ["gpt-6-sol"]})
+raw = client.chat.completions.with_raw_response.create(
+    model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "cheap"},
+)
+check(raw.headers["x-gateway-model"] == "claude-haiku-5-5" and raw.headers["x-gateway-fallbacks"] == "1",
+      f"429 on gpt-6-sol → fallback {raw.headers['x-gateway-model']}")
+
+# 6. Po 429 OpenAI jest w kwarantannie — następne zapytanie od razu idzie do Anthropic
+before = httpx.post(f"{FAKE}/control", json={"fail": []}).json()["calls"].count("gpt-6-sol")
+raw = client.chat.completions.with_raw_response.create(
+    model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "cheap"},
+)
+after = httpx.post(f"{FAKE}/control", json={"fail": []}).json()["calls"].count("gpt-6-sol")
+check(raw.headers["x-gateway-model"] == "claude-haiku-5-5" and before == after, "throttled provider skipped until reset")
 
 # 7. Błędy nagłówków
 bad = httpx.post(f"{BASE}/v1/chat/completions", headers={"Authorization": f"Bearer {key}"},

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from typing import Literal
+
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, EmailStr, Field
 
 from .. import db
 from ..config import get_settings
-from ..deps import SESSION_COOKIE, current_user
+from ..deps import SESSION_COOKIE, current_user, require_admin
 from ..security import create_token, hash_password, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -15,6 +17,12 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 class Credentials(BaseModel):
     email:    EmailStr
     password: str = Field(min_length=10, max_length=128)
+
+
+class AdminUserCreate(BaseModel):
+    email:    EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    role:     Literal["admin", "user"]
 
 
 def _set_session(response: Response, user_id: str, role: str) -> None:
@@ -46,6 +54,18 @@ async def register(body: Credentials, response: Response):
     except asyncpg.UniqueViolationError:
         raise HTTPException(409, "Email already registered")
     _set_session(response, str(user["id"]), user["role"])
+    return {"id": str(user["id"]), "email": user["email"], "role": user["role"]}
+
+
+@router.post("/users", status_code=201)
+async def create_user(body: AdminUserCreate, _admin: dict = Depends(require_admin)):
+    try:
+        user = await db.pool().fetchrow(
+            "INSERT INTO gw_users (email, password_hash, role) VALUES ($1, $2, $3) RETURNING id, email, role",
+            body.email.lower(), hash_password(body.password), body.role,
+        )
+    except asyncpg.UniqueViolationError:
+        raise HTTPException(409, "Email already registered")
     return {"id": str(user["id"]), "email": user["email"], "role": user["role"]}
 
 

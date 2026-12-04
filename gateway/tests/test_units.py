@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 
 from app import catalog
+from app import ledger
 from app.ledger import calculate_cost
 from app.limits import period_bounds
 from app.providers.anthropic import to_anthropic_request, to_openai_response, translate_stream
@@ -22,7 +23,7 @@ def user(text):
 def test_simple_prompt_routes_cheap():
     plan = catalog.resolve_plan(model=None, strategy="auto", messages=user("Extract the email address as JSON: Jan, jan@x.pl"))
     assert plan.strategy == "cheap"
-    assert plan.candidates[0].name == "claude-haiku-5-5"
+    assert plan.candidates[0].name == "gpt-6-sol"
 
 
 def test_complex_prompt_routes_smart():
@@ -30,7 +31,41 @@ def test_complex_prompt_routes_smart():
               "Explain why.\n```python\nclass A: pass\n```")
     plan = catalog.resolve_plan(model="auto", strategy="auto", messages=user(prompt))
     assert plan.strategy == "smart", plan.reasons
-    assert plan.candidates[0].name == "claude-opus-5-5"
+    assert plan.candidates[0].name == "gpt-6-sol"
+
+
+@pytest.mark.parametrize("strategy", ["cheap", "balanced", "fast", "smart"])
+def test_gpt_6_sol_is_primary_for_every_strategy(strategy):
+    plan = catalog.resolve_plan(model="auto", strategy=strategy, messages=user("hi"))
+    assert plan.candidates[0].name == "gpt-6-sol"
+    assert len(plan.candidates) > 1
+
+
+def test_gpt_6_sol_maps_to_openai_chat_completions():
+    spec = catalog.get_catalog().models["gpt-6-sol"]
+    assert spec.provider == "openai"
+    assert spec.upstream_model == "gpt-6-sol"
+
+
+def test_gpt_6_sol_enables_chat_completions_tools_with_supported_effort():
+    spec = catalog.get_catalog().models["gpt-6-sol"]
+    body = {
+        "model": "gpt-6-sol",
+        "messages": user("Use the tool"),
+        "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+    }
+    assert build_body(body, spec, stream=False)["reasoning_effort"] == "none"
+
+
+def test_gpt_6_sol_normalizes_tool_effort_to_none():
+    spec = catalog.get_catalog().models["gpt-6-sol"]
+    body = {
+        "model": "gpt-6-sol",
+        "messages": user("Use the tool"),
+        "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+        "reasoning_effort": "high",
+    }
+    assert build_body(body, spec, stream=False)["reasoning_effort"] == "none"
 
 
 def test_polish_keywords_count():
@@ -59,7 +94,13 @@ def test_lane_order_subscription_api_cheap_free():
     order = lanes(plan)
     assert order == sorted(order, key=["subscription", "api", "cheap", "free"].index)
     assert [c.name for c in plan.candidates[:3]] == ["glm-5.1", "glm-4.7", "glm-4.5-air"]
-    assert plan.candidates[3].name == "claude-opus-5-5" and plan.candidates[3].lane == "api"
+    # Subskrypcja przed default_model; w pasie kluczy API default_model (gpt-6-sol) pierwszy
+    assert [(c.name, c.lane) for c in plan.candidates[3:5]] == [("gpt-6-sol", "api"), ("claude-opus-5-5", "api")]
+
+
+def test_default_model_is_first_in_subscription_lane_of_its_provider():
+    plan = catalog.resolve_plan(model=None, strategy="cheap", messages=user("hi"), billing={"openai": "subscription"})
+    assert (plan.candidates[0].name, plan.candidates[0].lane) == ("gpt-6-sol", "subscription")
 
 
 def test_without_subscription_key_api_premium_goes_first():
@@ -70,9 +111,11 @@ def test_without_subscription_key_api_premium_goes_first():
 
 
 def test_simple_task_uses_cheap_models_before_premium_budget():
+    # Po default_model (gpt-6-sol) proste zadanie idzie do tanich modeli, nie do reszty premium
     plan = catalog.resolve_plan(model=None, strategy="cheap", messages=user("hi"))
     paid = [c for c in plan.candidates if c.lane in ("api", "cheap")]
-    assert paid[0].name == "claude-haiku-5-5" and paid[0].lane == "cheap"
+    assert paid[0].name == "gpt-6-sol"
+    assert paid[1].name == "claude-haiku-5-5" and paid[1].lane == "cheap"
     assert all(c.lane == "cheap" for c in paid if c.spec.tier == "cheap")
 
 
@@ -91,6 +134,7 @@ def test_free_model_stays_free_even_with_subscription_billing():
 def test_soft_limit_forces_cheap_even_for_explicit_model():
     plan = catalog.resolve_plan(model="claude-opus-5-5", strategy="smart", messages=user("hi"), force_strategy="cheap")
     assert plan.strategy == "cheap"
+    assert plan.candidates[0].name == "claude-haiku-5-5"
 
 
 def test_legacy_litellm_alias():
@@ -237,6 +281,28 @@ def test_cost_calculation():
     cost = calculate_cost(price, Usage(1_000_000, 100_000, 500_000, 0))
     assert cost == Decimal("3.1")
     assert calculate_cost(None, Usage(10, 10)) == 0
+
+
+@pytest.mark.asyncio
+async def test_pricing_loads_on_cold_start_before_ttl(monkeypatch):
+    class FakePool:
+        async def fetch(self, _query):
+            return [{
+                "model": "claude-haiku-5-5",
+                "input_per_mtok": Decimal("0.1"),
+                "output_per_mtok": Decimal("0.5"),
+                "cached_input_per_mtok": Decimal("0.01"),
+                "cache_write_per_mtok": Decimal("0.125"),
+            }]
+
+    monkeypatch.setattr(ledger.db, "pool", lambda: FakePool())
+    monkeypatch.setattr(ledger.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(ledger, "_pricing", {})
+    monkeypatch.setattr(ledger, "_pricing_loaded_at", None)
+
+    prices = await ledger.pricing()
+
+    assert "claude-haiku-5-5" in prices
 
 
 def test_period_bounds():

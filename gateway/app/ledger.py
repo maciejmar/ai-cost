@@ -10,12 +10,12 @@ from .providers.base import Usage
 
 _PRICING_TTL_S = 60
 _pricing: dict[str, dict[str, Decimal]] = {}
-_pricing_loaded_at = 0.0
+_pricing_loaded_at: float | None = None
 
 
 async def pricing() -> dict[str, dict[str, Decimal]]:
     global _pricing, _pricing_loaded_at
-    if time.monotonic() - _pricing_loaded_at > _PRICING_TTL_S:
+    if _pricing_loaded_at is None or time.monotonic() - _pricing_loaded_at > _PRICING_TTL_S:
         rows = await db.pool().fetch("SELECT * FROM gw_model_pricing")
         _pricing = {r["model"]: dict(r) for r in rows}
         _pricing_loaded_at = time.monotonic()
@@ -24,7 +24,7 @@ async def pricing() -> dict[str, dict[str, Decimal]]:
 
 def invalidate_pricing() -> None:
     global _pricing_loaded_at
-    _pricing_loaded_at = 0.0
+    _pricing_loaded_at = None
 
 
 def calculate_cost(price: dict | None, usage: Usage) -> Decimal:

@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, Boxes, CreditCard, Gauge, KeyRound, LogOut, Route, Tags } from "lucide-react";
+import { BarChart3, Boxes, Building2, CreditCard, Gauge, KeyRound, LogOut, Route, Tags, Users } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -13,10 +13,12 @@ const NAV = [
   { href: "/", label: "Przegląd", icon: Gauge },
   { href: "/subscriptions", label: "Abonamenty", icon: CreditCard },
   { href: "/costs", label: "Koszty", icon: BarChart3 },
+  { href: "/org-usage", label: "Zużycie API", icon: Building2 },
   { href: "/apps", label: "Aplikacje i klucze", icon: Boxes },
   { href: "/providers", label: "Providerzy i limity", icon: KeyRound },
   { href: "/routing", label: "Routing", icon: Route },
   { href: "/pricing", label: "Cennik", icon: Tags },
+  { href: "/users", label: "Użytkownicy", icon: Users },
 ];
 
 export default function DashLayout({ children }: { children: React.ReactNode }) {
@@ -64,7 +66,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         />
         <div className="brand-name px-2 pb-3 pt-1 text-sm font-semibold">AIGateway-X</div>
         <nav className="flex gap-1 overflow-x-auto md:flex-col">
-          {NAV.map(({ href, label, icon: Icon }) => (
+          {NAV.filter(({ href }) => href !== "/users" || user.role === "admin").map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
               href={href}

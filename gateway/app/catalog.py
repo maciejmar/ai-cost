@@ -72,6 +72,7 @@ class Catalog:
     models:              dict[str, ModelSpec]
     aliases:             dict[str, str]
     strategies:          dict[str, list[str]]
+    default_model:       str | None
     smart_threshold:     float
     balanced_threshold:  float
     soft_limit_strategy: str
@@ -117,11 +118,15 @@ def get_catalog() -> Catalog:
         if m.cost_class not in MODEL_CLASSES or m.tier not in TIERS:
             raise ValueError(f"routing.yml: model {m.name} needs class in {MODEL_CLASSES} and tier in {TIERS}")
     auto = raw.get("auto", {})
+    default_model = raw.get("default_model")
+    if default_model is not None and default_model not in models:
+        raise ValueError(f"Unknown default model: {default_model}")
     return Catalog(
         providers=providers,
         models=models,
         aliases=raw.get("aliases") or {},
         strategies=raw["strategies"],
+        default_model=default_model,
         smart_threshold=float(auto.get("smart_threshold", 0.6)),
         balanced_threshold=float(auto.get("balanced_threshold", 0.3)),
         soft_limit_strategy=raw.get("soft_limit_strategy", "cheap"),
@@ -137,8 +142,11 @@ def lane_of(spec: ModelSpec, billing: str | None) -> str:
     return "api" if spec.cost_class == "premium" else "cheap"
 
 
-def order_candidates(strategy: str, billing: dict[str, str] | None = None) -> list[Candidate]:
-    """Wszystkie modele w kolejności: pas → dopasowanie poziomu do zadania → kolejność w routing.yml."""
+def order_candidates(
+    strategy: str, billing: dict[str, str] | None = None, prefer: str | None = None,
+) -> list[Candidate]:
+    """Wszystkie modele w kolejności: pas → model preferowany (default_model) →
+    dopasowanie poziomu do zadania → kolejność w routing.yml."""
     cat = get_catalog()
     tier_order = cat.strategies[strategy]
     billing = billing or {}
@@ -148,7 +156,7 @@ def order_candidates(strategy: str, billing: dict[str, str] | None = None) -> li
         tier_rank = tier_order.index(c.spec.tier) if c.spec.tier in tier_order else len(tier_order)
         # Przy tym samym poziomie premium przed tanim — tani dopiero, gdy premium się wyczerpie
         class_rank = 0 if c.lane == "api" else 1
-        return (_LANE_RANK[c.lane], tier_rank, class_rank, index[c.name])
+        return (_LANE_RANK[c.lane], c.name != prefer, tier_rank, class_rank, index[c.name])
 
     candidates = [Candidate(m, lane_of(m, billing.get(m.provider))) for m in cat.models.values()]
     return sorted(candidates, key=key)
@@ -247,6 +255,7 @@ def resolve_plan(
     cat = get_catalog()
     requested = model
     model = cat.aliases.get(model, model) if model else model
+    auto_request = not model or model in AUTO_MODEL_NAMES
 
     # Konkretny model → on pierwszy, potem fallback wg strategii jego poziomu (chyba że wymuszono tańszą)
     if model and model not in AUTO_MODEL_NAMES and not force_strategy:
@@ -274,8 +283,10 @@ def resolve_plan(
 
     if tier not in cat.strategies:
         raise ValueError(f"Unknown strategy: {tier}")
+    # default_model idzie pierwszy w swoim pasie — subskrypcja nadal ma pierwszeństwo przed kluczami API
+    prefer = cat.default_model if auto_request and not force_strategy else None
     return RoutingPlan(
-        candidates=order_candidates(tier, billing),
+        candidates=order_candidates(tier, billing, prefer),
         strategy=tier,
         requested=requested,
         complexity=complexity,
