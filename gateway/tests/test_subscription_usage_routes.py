@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import httpx
@@ -108,7 +108,8 @@ async def test_reports_route_returns_provider_usage_and_estimated_credit(monkeyp
         "display_name": "Anthropic Console",
         "encrypted_api_key": "ciphertext",
         "credit_grant_usd": Decimal("10.00"),
-        "cycle_start": date(2026, 11, 1),
+        # Względem dziś: Anthropic dzieli okresy > 31 dni na kilka zapytań, a atrapa zwraca w każdym to samo
+        "cycle_start": date.today() - timedelta(days=10),
     }]
     monkeypatch.setattr(db, "pool", lambda: pool)
     monkeypatch.setattr(subscription_usage, "decrypt_secret", lambda _value: "reporting-key")
@@ -145,4 +146,4 @@ async def test_reports_route_returns_provider_usage_and_estimated_credit(monkeyp
     assert report["credit_usage_tokens"] == 120
     assert report["credit_usage_usd"] == 1.0
     assert report["credit_remaining_estimate_usd"] == 9.0
-    assert report["period_start"].startswith("2026-11-01")
+    assert report["period_start"].startswith((date.today() - timedelta(days=10)).isoformat())
