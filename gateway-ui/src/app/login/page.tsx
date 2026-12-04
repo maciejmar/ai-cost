@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -32,7 +33,16 @@ export default function LoginPage() {
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
       <Card className="w-full max-w-sm">
-        <CardHeader>
+        <CardHeader className="items-center text-center">
+          <Image
+            src="/webabylogo-mark.png"
+            alt="Webaby"
+            width={67}
+            height={96}
+            className="brand-logo mb-1 h-auto w-14"
+            unoptimized
+            priority
+          />
           <CardTitle className="brand-name text-base">AIGateway-X</CardTitle>
           <CardDescription>
             {mode === "login" ? "Zaloguj się do panelu bramki." : "Pierwsze konto zostaje administratorem."}

@@ -95,7 +95,7 @@ body {
   --muted: 56 45 35;
   --muted-foreground: 197 185 169;
   --border: 75 62 49;
-  --primary: 113 166 255;
+  --primary: 57 108 138;
   --good: 122 210 157;
   --warning: 255 196 101;
   --destructive: 255 125 125;
@@ -112,6 +112,10 @@ body {
 
 .brand-name {
   color: #eb441a;
+}
+
+.brand-logo {
+  filter: brightness(0) invert(1);
 }
 
 .tabular { font-variant-numeric: tabular-nums; }
