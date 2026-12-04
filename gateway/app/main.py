@@ -10,7 +10,7 @@ from prometheus_client import make_asgi_app
 
 from . import db, providers
 from .config import get_settings, validate_settings
-from .routers import apps, auth, credentials, pricing, proxy, stats, subscription_usage
+from .routers import apps, auth, credentials, pricing, proxy, stats, subscription_usage, subscriptions
 
 structlog.configure(
     processors=[
@@ -55,5 +55,8 @@ async def health():
     return {"status": "ok", "service": "aigateway-x"}
 
 
-for r in (proxy.router, auth.router, apps.router, credentials.router, pricing.router, stats.router, subscription_usage.router):
+for r in (
+    proxy.router, auth.router, apps.router, credentials.router, pricing.router, stats.router,
+    subscription_usage.router, subscriptions.router,
+):
     app.include_router(r)

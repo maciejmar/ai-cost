@@ -46,22 +46,24 @@ async def record(
     model:           str,
     requested_model: str | None,
     strategy:        str,
+    lane:            str,
     usage:           Usage,
     latency_ms:      int,
     status:          str,
     fallback_count:  int,
     error:           str | None = None,
 ) -> Decimal:
-    cost = calculate_cost((await pricing()).get(model), usage)
+    # Subskrypcja to stała opłata, a darmowe modele nic nie kosztują — koszt krańcowy 0
+    cost = Decimal(0) if lane in ("subscription", "free") else calculate_cost((await pricing()).get(model), usage)
     await db.pool().execute(
         """
         INSERT INTO gw_token_logs (
-            app_id, user_id, provider_name, model_used, requested_model, strategy,
+            app_id, user_id, provider_name, model_used, requested_model, strategy, lane,
             input_tokens, output_tokens, cached_tokens, cache_write_tokens,
             calculated_cost, latency_ms, status, fallback_count, error)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
         """,
-        app["id"], app["user_id"], provider, model, requested_model, strategy,
+        app["id"], app["user_id"], provider, model, requested_model, strategy, lane,
         usage.input_tokens, usage.output_tokens, usage.cached_tokens, usage.cache_write_tokens,
         cost, latency_ms, status, fallback_count, error,
     )
