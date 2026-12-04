@@ -1,8 +1,10 @@
 """
-Katalog modeli i routing.
+Katalog dostawców i modeli + routing.
 
-  resolve_plan(model, strategy, messages, tools) → RoutingPlan
-    model konkretny  → [model, *equivalents]
+  resolve_plan(model, strategy, messages, tools, billing) → RoutingPlan
+    kandydaci uporządkowani pasami: subskrypcja → klucze API (premium i tanie) → darmowe;
+    w obrębie pasa wg dopasowania poziomu modelu (tier) do zadania.
+    model konkretny  → on pierwszy, potem kandydaci strategii jego poziomu
     model "auto" / brak → strategia (nagłówek albo domyślna aplikacji);
                           "auto" ocenia złożoność promptu
 """
@@ -20,18 +22,53 @@ from .config import get_settings
 STRATEGIES = ("auto", "cheap", "smart", "fast")
 AUTO_MODEL_NAMES = {"", "auto", "gateway-auto", "aigateway-x"}
 
+# Pasy w kolejności użycia. api i cheap to te same klucze API z osobnymi limitami tokenów.
+LANES = ("subscription", "api", "cheap", "free")
+_LANE_RANK = {"subscription": 0, "api": 1, "cheap": 1, "free": 2}
+MODEL_CLASSES = ("premium", "cheap", "free")
+TIERS = ("smart", "balanced", "cheap")
+BILLING = ("subscription", "api")
+# Dostawcy z adresem z ustawień i kluczem z env — bez wpisu w dashboardzie
+ENV_PROVIDERS = {"litellm"}
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    name:               str
+    label:              str
+    protocol:           str                 # openai | anthropic
+    base_url:           str | None = None
+    rate_limit_headers: bool = True
+    default_billing:    str = "api"
+
 
 @dataclass(frozen=True)
 class ModelSpec:
     name:           str
     provider:       str
     upstream_model: str
+    cost_class:     str = "premium"         # premium | cheap | free
+    tier:           str = "balanced"        # smart | balanced | cheap
     drop_params:    tuple[str, ...] = ()
-    equivalents:    tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Candidate:
+    spec: ModelSpec
+    lane: str
+
+    @property
+    def name(self) -> str:
+        return self.spec.name
+
+    @property
+    def provider(self) -> str:
+        return self.spec.provider
 
 
 @dataclass
 class Catalog:
+    providers:           dict[str, ProviderSpec]
     models:              dict[str, ModelSpec]
     aliases:             dict[str, str]
     strategies:          dict[str, list[str]]
@@ -42,8 +79,8 @@ class Catalog:
 
 @dataclass
 class RoutingPlan:
-    candidates:  list[ModelSpec]
-    strategy:    str                    # faktycznie użyty tier
+    candidates:  list[Candidate]
+    strategy:    str                    # faktycznie użyta strategia
     requested:   str | None
     complexity:  float | None = None
     reasons:     list[str] = field(default_factory=list)
@@ -52,18 +89,36 @@ class RoutingPlan:
 @lru_cache
 def get_catalog() -> Catalog:
     raw = yaml.safe_load(get_settings().gateway_routing_path.read_text(encoding="utf-8"))
+    providers = {
+        name: ProviderSpec(
+            name=name,
+            label=p.get("label", name),
+            protocol=p["protocol"],
+            base_url=p.get("base_url"),
+            rate_limit_headers=p.get("rate_limit_headers", True),
+            default_billing=p.get("default_billing", "api"),
+        )
+        for name, p in raw["providers"].items()
+    }
     models = {
         name: ModelSpec(
             name=name,
             provider=m["provider"],
             upstream_model=m.get("upstream_model", name),
+            cost_class=m.get("class", "premium"),
+            tier=m.get("tier", "balanced"),
             drop_params=tuple(m.get("drop_params", [])),
-            equivalents=tuple(m.get("equivalents", [])),
         )
         for name, m in raw["models"].items()
     }
+    for m in models.values():
+        if m.provider not in providers:
+            raise ValueError(f"routing.yml: model {m.name} uses unknown provider {m.provider}")
+        if m.cost_class not in MODEL_CLASSES or m.tier not in TIERS:
+            raise ValueError(f"routing.yml: model {m.name} needs class in {MODEL_CLASSES} and tier in {TIERS}")
     auto = raw.get("auto", {})
     return Catalog(
+        providers=providers,
         models=models,
         aliases=raw.get("aliases") or {},
         strategies=raw["strategies"],
@@ -71,6 +126,32 @@ def get_catalog() -> Catalog:
         balanced_threshold=float(auto.get("balanced_threshold", 0.3)),
         soft_limit_strategy=raw.get("soft_limit_strategy", "cheap"),
     )
+
+
+def lane_of(spec: ModelSpec, billing: str | None) -> str:
+    """Pas modelu: darmowy model zawsze free; klucz-subskrypcja → subscription; reszta wg klasy."""
+    if spec.cost_class == "free":
+        return "free"
+    if billing == "subscription":
+        return "subscription"
+    return "api" if spec.cost_class == "premium" else "cheap"
+
+
+def order_candidates(strategy: str, billing: dict[str, str] | None = None) -> list[Candidate]:
+    """Wszystkie modele w kolejności: pas → dopasowanie poziomu do zadania → kolejność w routing.yml."""
+    cat = get_catalog()
+    tier_order = cat.strategies[strategy]
+    billing = billing or {}
+    index = {name: i for i, name in enumerate(cat.models)}
+
+    def key(c: Candidate) -> tuple:
+        tier_rank = tier_order.index(c.spec.tier) if c.spec.tier in tier_order else len(tier_order)
+        # Przy tym samym poziomie premium przed tanim — tani dopiero, gdy premium się wyczerpie
+        class_rank = 0 if c.lane == "api" else 1
+        return (_LANE_RANK[c.lane], tier_rank, class_rank, index[c.name])
+
+    candidates = [Candidate(m, lane_of(m, billing.get(m.provider))) for m in cat.models.values()]
+    return sorted(candidates, key=key)
 
 
 # ─── Ocena złożoności ─────────────────────────────────────────────────────
@@ -161,18 +242,20 @@ def resolve_plan(
     tools:           list | None = None,
     response_format: dict | None = None,
     force_strategy:  str | None = None,
+    billing:         dict[str, str] | None = None,
 ) -> RoutingPlan:
     cat = get_catalog()
     requested = model
     model = cat.aliases.get(model, model) if model else model
 
-    # Konkretny model → on + jego odpowiedniki (chyba że wymuszono tańszy tier)
+    # Konkretny model → on pierwszy, potem fallback wg strategii jego poziomu (chyba że wymuszono tańszą)
     if model and model not in AUTO_MODEL_NAMES and not force_strategy:
         spec = cat.models.get(model)
         if spec is None:
             raise KeyError(model)
-        chain = [spec] + [cat.models[e] for e in spec.equivalents if e in cat.models]
-        return RoutingPlan(candidates=chain, strategy="explicit", requested=requested)
+        first = Candidate(spec, lane_of(spec, (billing or {}).get(spec.provider)))
+        rest = [c for c in order_candidates(spec.tier, billing) if c.name != spec.name]
+        return RoutingPlan(candidates=[first, *rest], strategy="explicit", requested=requested)
 
     tier = force_strategy or strategy or "auto"
     complexity = None
@@ -189,11 +272,10 @@ def resolve_plan(
         else:
             tier = "cheap"
 
-    names = cat.strategies.get(tier)
-    if not names:
+    if tier not in cat.strategies:
         raise ValueError(f"Unknown strategy: {tier}")
     return RoutingPlan(
-        candidates=[cat.models[n] for n in names if n in cat.models],
+        candidates=order_candidates(tier, billing),
         strategy=tier,
         requested=requested,
         complexity=complexity,

@@ -19,12 +19,18 @@ CREATE TABLE IF NOT EXISTS gw_users (
 CREATE TABLE IF NOT EXISTS gw_provider_credentials (
     id                  UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id             UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
-    provider_name       TEXT NOT NULL CHECK (provider_name IN ('openai', 'anthropic')),
+    provider_name       TEXT NOT NULL,          -- klucz z sekcji providers w gateway/routing.yml
     encrypted_api_key   TEXT NOT NULL,
     key_hint            TEXT NOT NULL,          -- np. "sk-ant-…a1b2" do wyświetlania
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, provider_name)
 );
+
+-- Lista providerów żyje w routing.yml — walidacja w API, nie w CHECK
+ALTER TABLE gw_provider_credentials DROP CONSTRAINT IF EXISTS gw_provider_credentials_provider_name_check;
+-- subscription: abonament z limitem okna (pas 1); api: płatność za tokeny (pasy 2–3)
+ALTER TABLE gw_provider_credentials
+    ADD COLUMN IF NOT EXISTS billing TEXT NOT NULL DEFAULT 'api' CHECK (billing IN ('subscription', 'api'));
 
 -- ─── APLIKACJE (agenci korzystający z bramki) ─────────────────────────────
 
@@ -100,12 +106,16 @@ CREATE TABLE IF NOT EXISTS gw_token_logs (
     timestamp           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Pas routingu: subscription | api | cheap | free (subscription i free mają koszt 0)
+ALTER TABLE gw_token_logs ADD COLUMN IF NOT EXISTS lane TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_gw_logs_user_ts ON gw_token_logs(user_id, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_gw_logs_app_ts  ON gw_token_logs(app_id, timestamp DESC);
 
 -- ─── OKNA LIMITÓW ─────────────────────────────────────────────────────────
 -- Jeden wiersz na (użytkownik, provider). Łączy:
---   * własne okno subskrypcji (np. 1M tokenów / 3h) — token_limit + window_seconds
+--   * klucz-subskrypcja: okno token_limit / window_seconds (np. 5M tokenów / 5h), od pierwszego użycia
+--   * klucz API: token_limit (modele premium) i cheap_token_limit (tanie) na budget_period
 --   * ostatni snapshot nagłówków rate-limit od providera (upstream_*)
 
 CREATE TABLE IF NOT EXISTS gw_rate_limit_windows (
@@ -124,4 +134,27 @@ CREATE TABLE IF NOT EXISTS gw_rate_limit_windows (
     upstream_requests_reset_at  TIMESTAMPTZ,
     updated_at                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, provider_name)
+);
+
+ALTER TABLE gw_rate_limit_windows
+    ADD COLUMN IF NOT EXISTS budget_period TEXT NOT NULL DEFAULT 'month' CHECK (budget_period IN ('day', 'week', 'month'));
+ALTER TABLE gw_rate_limit_windows ADD COLUMN IF NOT EXISTS cheap_token_limit BIGINT;
+ALTER TABLE gw_rate_limit_windows ADD COLUMN IF NOT EXISTS cheap_token_count BIGINT NOT NULL DEFAULT 0;
+
+-- Zużycie abonamentów (Claude Pro/Max, ChatGPT Plus/Business) raportowane przez kolektor
+-- z komputerów użytkowników (gateway/app/collector/agx_usage.py). Ostatni odczyt na konto;
+-- windows = [{id, label, window_seconds, used_percent, resets_at, tokens, cached_tokens}].
+CREATE TABLE IF NOT EXISTS gw_subscription_usage (
+    user_id     UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    account_key TEXT NOT NULL,
+    label       TEXT NOT NULL,
+    product     TEXT NOT NULL CHECK (product IN ('claude', 'chatgpt')),
+    plan        TEXT,
+    source      TEXT NOT NULL,
+    host        TEXT,
+    windows     JSONB NOT NULL DEFAULT '[]',
+    error       TEXT,
+    observed_at TIMESTAMPTZ,                -- kiedy dostawca podał te liczby
+    reported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, account_key)
 );

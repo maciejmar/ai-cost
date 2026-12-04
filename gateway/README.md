@@ -51,15 +51,38 @@ Nagłówki odpowiedzi: `X-Gateway-Model`, `X-Gateway-Provider`, `X-Gateway-Strat
 
 | Mechanizm | Zachowanie |
 |---|---|
-| Routing | `routing.yml`: strategia → tier → uporządkowana lista modeli. `auto` liczy heurystyczną złożoność promptu (długość, słowa kluczowe PL/EN, kod, tools) bez dodatkowego wywołania LLM. |
+| Kolejność źródeł | Zawsze: **subskrypcja** (klucz oznaczony w dashboardzie jako subskrypcja, do wyczerpania okna) → **klucze API** (modele premium do limitu tokenów premium, potem tanie do limitu tokenów tanich) → **darmowe** (darmowe tiery w chmurze, lokalna Ollama). Nagłówek odpowiedzi `X-Gateway-Lane`. |
+| Dopasowanie do zadania | W każdym źródle model wybierany wg poziomu (`tier: smart/balanced/cheap` w `routing.yml`). Strategia (`X-Gateway-Strategy` albo `auto`) wyznacza kolejność poziomów. `auto` liczy heurystyczną złożoność promptu (długość, słowa kluczowe PL/EN, kod, tools) bez dodatkowego wywołania LLM. Proste zadanie na kluczu API idzie od razu do tanich modeli. |
+| Dostawcy | Sekcja `providers` w `routing.yml` (protokół OpenAI albo Anthropic + `base_url`). Nowy dostawca = wpis tam + modele z `provider`, `class`, `tier`; klucz dodaje się w dashboardzie. |
 | Fallback | 429 / 5xx / 401 / timeout → następny kandydat. 400/413/422 zwracane od razu (inny provider też by odrzucił). Provider bez klucza albo z wyczerpanym oknem jest pomijany. |
 | Limity providera | Nagłówki `x-ratelimit-*` (OpenAI) i `anthropic-ratelimit-*` zapisywane per użytkownik. `remaining = 0` → provider pomijany do resetu. 429 bez nagłówków → 30 s kwarantanny. |
-| Okno subskrypcji | Własny limit, np. 1M tokenów / 3h, ustawiany per provider. Okno startuje przy pierwszym użyciu. |
+| Limity per źródło | Subskrypcja: okno, np. 5M tokenów / 5h, startuje przy pierwszym użyciu. Klucz API: osobne limity tokenów dla modeli premium i tanich na dzień/tydzień/miesiąc. Darmowe: tylko limity zgłaszane przez providera. |
 | Kwoty aplikacji | Twardy limit tokenów na dzień/tydzień/miesiąc (429), miękki próg % (wymusza tier `soft_limit_strategy`) i TPM. |
-| Ledger | Każde zapytanie (też błędy i przerwane strumienie) trafia do `gw_token_logs` z kosztem z `gw_model_pricing`. Wydatki zwiększają też liczniki `cost:daily:*` / `cost:monthly:*`, więc budżety `shared/cost_gate.py` je widzą. |
+| Ledger | Każde zapytanie (też błędy i przerwane strumienie) trafia do `gw_token_logs` z kosztem z `gw_model_pricing` (subskrypcja i darmowe modele: koszt 0) i pasem (`lane`). Wydatki zwiększają też liczniki `cost:daily:*` / `cost:monthly:*`, więc budżety `shared/cost_gate.py` je widzą. |
 
 Uwagi do tłumaczenia Anthropic: modele 5.x odrzucają `temperature`/`top_p` (usuwane przez `drop_params`)
 oraz wymuszone `tool_choice` (`required`/konkretne narzędzie → `auto`). Bloki `thinking` są pomijane.
+
+## Abonamenty (Claude Pro/Max, ChatGPT Plus/Business)
+
+Zakładka **Abonamenty** pokazuje, ile zostało w bieżących oknach limitów (5 h i tygodniowym):
+procent zużycia, czas do resetu, tokeny zużyte w oknie i szacunek pozostałych tokenów.
+Ruch z claude.ai / chatgpt.com nie przechodzi przez bramkę, więc dane wysyła kolektor
+z komputera użytkownika — `app/collector/agx_usage.py` (Python 3.9+, bez zależności,
+do pobrania z dashboardu):
+
+| Konto | Skąd procent i reset | Skąd tokeny |
+|-------|----------------------|-------------|
+| Claude Pro/Max | status line Claude Code (`rate_limits.five_hour/seven_day`) — `agx_usage.py statusline` jako `statusLine` w `~/.claude/settings.json` | transkrypty `~/.claude/projects/**/*.jsonl` |
+| ChatGPT Plus/Business | zdarzenia `token_count.rate_limits` w sesjach Codex (`<CODEX_HOME>/sessions`) — każde konto to osobny `CODEX_HOME` | te same zdarzenia (przyrost liczników) |
+
+Kolektor uwierzytelnia się kluczem aplikacji (`usage-collector`) i wysyła tylko liczby
+(`POST /api/subscriptions/report`); tokeny logowania nie opuszczają komputera. Ostatni odczyt
+na konto trafia do `gw_subscription_usage`; po czasie resetu okno pokazywane jest jako odnowione.
+Ograniczenia: limit Claude jest wspólny dla claude.ai i Claude Code, ale procent odświeża się
+dopiero przy użyciu Claude Code; dla ChatGPT widać limity Codex — limitów wiadomości czatu
+OpenAI nie udostępnia. Opcja `"live": true` przy koncie odpytuje nieoficjalne endpointy zużycia
+dostawców (nieudokumentowane, mogą się zmienić).
 
 ## Testy
 

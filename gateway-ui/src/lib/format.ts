@@ -31,6 +31,8 @@ export function int(n: number) {
 export function duration(seconds: number) {
   if (seconds <= 0) return "0s";
   if (seconds < 1) return `${Math.round(seconds * 1000)}ms`;
+  const d = Math.floor(seconds / 86400);
+  if (d) return `${d}d ${Math.floor((seconds % 86400) / 3600)}h`;
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
@@ -39,8 +41,11 @@ export function duration(seconds: number) {
   return `${s}s`;
 }
 
-export const PROVIDER_LABEL: Record<string, string> = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  litellm: "Lokalne (LiteLLM)",
+export const LANE_LABEL: Record<string, string> = {
+  subscription: "subskrypcja",
+  api: "klucz API",
+  cheap: "tanie",
+  free: "darmowe",
 };
+
+export const PERIOD_LABEL: Record<string, string> = { day: "dzień", week: "tydzień", month: "miesiąc" };

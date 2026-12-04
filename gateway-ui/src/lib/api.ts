@@ -34,9 +34,23 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 
 export type User = { id: string; email: string; role: "admin" | "user" };
 
+export type Billing = "subscription" | "api";
+export type Lane = "subscription" | "api" | "cheap" | "free";
+
 export type Window = {
   provider: string;
+  label: string;
+  free_only: boolean;
+  billing: Billing | null;
   subscription: { token_limit: number | null; window_seconds: number | null; used: number; resets_at: string | null };
+  budget: {
+    period: "day" | "week" | "month";
+    resets_at: string;
+    api_limit: number | null;
+    api_used: number;
+    cheap_limit: number | null;
+    cheap_used: number;
+  };
   upstream: {
     tokens_limit: number | null;
     tokens_remaining: number | null;
@@ -60,6 +74,7 @@ export type Overview = {
     provider_name: string;
     model_used: string;
     strategy: string;
+    lane: Lane | null;
     input_tokens: number;
     output_tokens: number;
     cached_tokens: number;
@@ -107,4 +122,43 @@ export type Price = {
   cached_input_per_mtok: number;
   cache_write_per_mtok: number;
   updated_at: string;
+};
+
+export type Routing = {
+  lanes: Lane[];
+  strategies: Record<string, string[]>;
+  providers: Record<
+    string,
+    { label: string; protocol: string; env_credential: boolean; billing: Billing | null; default_billing: Billing }
+  >;
+  models: Record<string, { provider: string; class: "premium" | "cheap" | "free"; tier: string; lane: Lane }>;
+  auto: { smart_threshold: number; balanced_threshold: number };
+};
+
+export type SubscriptionWindow = {
+  id: string;
+  label: string;
+  window_seconds: number | null;
+  used_percent: number | null;
+  remaining_percent: number | null;
+  resets_at: string | null;
+  renewed: boolean;
+  tokens: number | null;
+  cached_tokens: number | null;
+  estimated_remaining_tokens: number | null;
+};
+
+export type Subscription = {
+  key: string;
+  label: string;
+  product: "claude" | "chatgpt";
+  plan: string | null;
+  source: string;
+  host: string | null;
+  error: string | null;
+  observed_at: string | null;
+  reported_at: string;
+  age_seconds: number | null;
+  stale: boolean;
+  windows: SubscriptionWindow[];
 };

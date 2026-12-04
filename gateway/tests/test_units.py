@@ -43,9 +43,49 @@ def test_explicit_strategy_header():
     assert plan.strategy == "fast" and plan.complexity is None
 
 
-def test_explicit_model_uses_equivalents_as_fallback():
+def test_explicit_model_first_then_lanes_for_its_tier():
     plan = catalog.resolve_plan(model="gpt-4o", strategy="auto", messages=user("hi"))
-    assert [c.name for c in plan.candidates] == ["gpt-4o", "claude-sonnet-5-5", "gpt-4.1"]
+    names = [c.name for c in plan.candidates]
+    assert names[:3] == ["gpt-4o", "claude-sonnet-5-5", "glm-4.7"]   # dalej poziom balanced
+    assert names.count("gpt-4o") == 1
+
+
+def lanes(plan):
+    return [c.lane for c in plan.candidates]
+
+
+def test_lane_order_subscription_api_cheap_free():
+    plan = catalog.resolve_plan(model=None, strategy="smart", messages=user("hi"), billing={"zai": "subscription"})
+    order = lanes(plan)
+    assert order == sorted(order, key=["subscription", "api", "cheap", "free"].index)
+    assert [c.name for c in plan.candidates[:3]] == ["glm-5.1", "glm-4.7", "glm-4.5-air"]
+    assert plan.candidates[3].name == "claude-opus-5-5" and plan.candidates[3].lane == "api"
+
+
+def test_without_subscription_key_api_premium_goes_first():
+    plan = catalog.resolve_plan(model=None, strategy="smart", messages=user("hi"), billing={"zai": "api"})
+    assert lanes(plan)[0] == "api" and "subscription" not in lanes(plan)
+    smart_premium = [c.name for c in plan.candidates if c.lane == "api" and c.spec.tier == "smart"]
+    assert [c.name for c in plan.candidates[:len(smart_premium)]] == smart_premium
+
+
+def test_simple_task_uses_cheap_models_before_premium_budget():
+    plan = catalog.resolve_plan(model=None, strategy="cheap", messages=user("hi"))
+    paid = [c for c in plan.candidates if c.lane in ("api", "cheap")]
+    assert paid[0].name == "claude-haiku-5-5" and paid[0].lane == "cheap"
+    assert all(c.lane == "cheap" for c in paid if c.spec.tier == "cheap")
+
+
+def test_free_models_always_last():
+    for strategy in ("smart", "balanced", "cheap", "fast"):
+        order = lanes(catalog.resolve_plan(model=None, strategy=strategy, messages=user("x")))
+        first_free = order.index("free")
+        assert set(order[first_free:]) == {"free"}
+
+
+def test_free_model_stays_free_even_with_subscription_billing():
+    spec = catalog.get_catalog().models["ollama-mistral"]
+    assert catalog.lane_of(spec, "subscription") == "free"
 
 
 def test_soft_limit_forces_cheap_even_for_explicit_model():

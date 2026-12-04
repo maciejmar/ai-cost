@@ -29,8 +29,10 @@ role = r.json()["role"]
 for provider, key in (("anthropic", "sk-ant-test-1234567890"), ("openai", "sk-test-1234567890")):
     r = ui.put(f"/api/credentials/{provider}", json={"api_key": key})
     check(r.status_code == 200 and "…" in r.json()["key_hint"], f"store {provider} credential (hint {r.json()['key_hint']})")
-check(ui.put("/api/windows/anthropic", json={"token_limit": 1_000_000, "window_seconds": 10800}).status_code == 200,
-      "custom 3h anthropic window")
+check(ui.put("/api/windows/anthropic", json={"token_limit": 1_000_000, "budget_period": "month",
+                                             "cheap_token_limit": 500_000}).status_code == 200,
+      "anthropic API token limits (premium + cheap)")
+check(ui.put("/api/credentials/nope", json={"api_key": "x" * 20}).status_code == 404, "unknown provider rejected")
 
 app = ui.post("/api/apps", json={"app_name": "Content-Agent-01", "token_budget_limit": 100_000}).json()
 key = ui.post(f"/api/apps/{app['id']}/keys").json()["key"]
@@ -65,6 +67,33 @@ for chunk in stream:
         usage = chunk.usage
 check(text == "Hello from claude" and usage and usage.completion_tokens == 40, f"anthropic stream → '{text}', usage={usage and usage.total_tokens}")
 
+# 3b. Subskrypcja idzie pierwsza — aż do wyczerpania okna
+check(ui.patch("/api/credentials/openai", json={"billing": "subscription"}).status_code == 200, "openai key → subscription")
+ui.put("/api/windows/openai", json={"token_limit": 1000, "window_seconds": 3600})
+raw = client.chat.completions.with_raw_response.create(
+    model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "smart"},
+)
+check(raw.headers["x-gateway-model"] == "gpt-4.1" and raw.headers["x-gateway-lane"] == "subscription"
+      and float(raw.headers["x-gateway-cost-usd"]) == 0,
+      f"subscription first → {raw.headers['x-gateway-model']} ({raw.headers['x-gateway-lane']}, cost {raw.headers['x-gateway-cost-usd']})")
+raw = client.chat.completions.with_raw_response.create(
+    model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "smart"},
+)
+check(raw.headers["x-gateway-model"] == "claude-opus-5-5" and raw.headers["x-gateway-lane"] == "api",
+      f"subscription window exhausted → API key ({raw.headers['x-gateway-model']}, {raw.headers['x-gateway-lane']})")
+
+# 3c. Limit tokenów premium wyczerpany → tanie modele z tych samych kluczy
+#     (subskrypcja OpenAI nadal wyczerpana, Anthropic zużył już tokeny premium powyżej limitu)
+ui.put("/api/windows/anthropic", json={"token_limit": 1, "budget_period": "month"})
+raw = client.chat.completions.with_raw_response.create(
+    model="auto", messages=[{"role": "user", "content": "hi"}], extra_headers={"X-Gateway-Strategy": "smart"},
+)
+check(raw.headers["x-gateway-model"] == "claude-haiku-5-5" and raw.headers["x-gateway-lane"] == "cheap",
+      f"premium limit exhausted → cheap ({raw.headers['x-gateway-model']}, {raw.headers['x-gateway-lane']})")
+ui.patch("/api/credentials/openai", json={"billing": "api"})
+ui.put("/api/windows/openai", json={})
+ui.put("/api/windows/anthropic", json={"budget_period": "month"})
+
 # 4. Fallback: haiku zwraca 429 → gpt-4o-mini
 httpx.post(f"{FAKE}/control", json={"fail": ["claude-haiku-5-5"]})
 raw = client.chat.completions.with_raw_response.create(
@@ -98,7 +127,8 @@ check(bad.status_code == 403, "wrong X-App-ID → 403")
 ov = ui.get("/api/stats/overview").json()
 an = next(w for w in ov["windows"] if w["provider"] == "anthropic")
 check(an["upstream"]["tokens_remaining"] is not None, f"anthropic upstream window tracked (remaining {an['upstream']['tokens_remaining']})")
-check(an["subscription"]["used"] > 0 and an["subscription"]["resets_at"], f"subscription window used={an['subscription']['used']}")
+check(an["budget"]["api_used"] > 0 and an["budget"]["cheap_used"] > 0, f"API token budget used={an['budget']}")
+check(any(r["lane"] == "subscription" and r["calculated_cost"] == 0 for r in ov["recent"]), "ledger: subscription lane at zero cost")
 check(ov["today"]["requests"] >= 6, f"ledger today: {ov['today']}")
 costs = ui.get("/api/stats/costs?granularity=day&days=7").json()
 check(costs["rows"] and costs["rows"][0]["app_name"] == "Content-Agent-01", f"cost ledger rows: {costs['rows']}")

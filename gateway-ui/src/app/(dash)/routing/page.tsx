@@ -7,19 +7,22 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Select } from "@/components/ui/input";
-import { api } from "@/lib/api";
-
-type Routing = {
-  strategies: Record<string, string[]>;
-  models: Record<string, { provider: string; equivalents: string[] }>;
-  auto: { smart_threshold: number; balanced_threshold: number };
-};
+import { api, type Lane, type Routing } from "@/lib/api";
+import { LANE_LABEL } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 type Preview = {
   strategy: string;
   complexity: number | null;
   reasons: string[];
-  candidates: { model: string; provider: string }[];
+  candidates: { model: string; provider: string; lane: Lane; tier: string; available: boolean }[];
+};
+
+const LANE_HINT: Record<Lane, string> = {
+  subscription: "do wyczerpania okna subskrypcji",
+  api: "modele premium, do limitu tokenów premium",
+  cheap: "te same klucze, do limitu tokenów tanich modeli",
+  free: "darmowe tiery i lokalna Ollama",
 };
 
 export default function RoutingPage() {
@@ -37,44 +40,66 @@ export default function RoutingPage() {
     setPreview(await api<Preview>("/api/routing/preview", { method: "POST", json: { prompt, strategy } }));
   }
 
+  const firstAvailable = preview?.candidates.findIndex((c) => c.available) ?? -1;
+
   return (
     <>
       <PageHeader
         title="Routing"
-        description="Tiery modeli z gateway/routing.yml. Kolejni kandydaci to fallback przy 429, 5xx lub wyczerpanym oknie."
+        description="Najpierw źródło (subskrypcja → klucz API → tanie → darmowe), w każdym źródle model dopasowany do zadania. Kolejni kandydaci to fallback przy 429, 5xx lub wyczerpanym limicie."
       />
 
       <div className="grid gap-3 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Strategie</CardTitle>
+            <CardTitle>Kolejność źródeł</CardTitle>
             <CardDescription>
-              auto: złożoność ≥ {routing?.auto.smart_threshold} → smart, ≥ {routing?.auto.balanced_threshold} → balanced, inaczej cheap
+              Pas modelu zależy od rozliczenia klucza (zakładka „Providerzy i limity”) i klasy modelu w gateway/routing.yml.
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            {routing &&
-              Object.entries(routing.strategies).map(([name, chain]) => (
-                <div key={name} className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone="primary" className="w-16 justify-center">
-                    {name}
-                  </Badge>
-                  {chain.map((m, i) => (
-                    <span key={m} className="flex items-center gap-1.5 text-sm">
-                      {i > 0 && <ArrowRight className="h-3 w-3 text-muted-foreground" />}
-                      {m}
-                      <span className="text-xs text-muted-foreground">{routing.models[m]?.provider}</span>
-                    </span>
-                  ))}
+          <CardContent className="flex flex-col gap-4">
+            {routing?.lanes.map((lane, i) => {
+              const models = Object.entries(routing.models).filter(([, m]) => m.lane === lane);
+              return (
+                <div key={lane} className="flex flex-col gap-1.5">
+                  <div className="flex items-baseline gap-2">
+                    <Badge tone="primary" className="w-24 justify-center">
+                      {i + 1}. {LANE_LABEL[lane]}
+                    </Badge>
+                    <span className="text-xs text-muted-foreground">{LANE_HINT[lane]}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pl-1 text-sm">
+                    {models.length === 0 ? (
+                      <span className="text-xs text-muted-foreground">
+                        {lane === "subscription" ? "Brak — oznacz klucz jako subskrypcję" : "Brak modeli"}
+                      </span>
+                    ) : (
+                      models.map(([name, m]) => (
+                        <span key={name} className="rounded-sm border border-border px-1.5 py-0.5">
+                          {name} <span className="text-xs text-muted-foreground">{m.tier}</span>
+                        </span>
+                      ))
+                    )}
+                  </div>
                 </div>
-              ))}
+              );
+            })}
+            {routing && (
+              <p className="text-xs text-muted-foreground">
+                Dopasowanie do zadania w każdym pasie:{" "}
+                {Object.entries(routing.strategies)
+                  .map(([name, tiers]) => `${name}: ${tiers.join(" → ")}`)
+                  .join(" · ")}
+                . auto: złożoność ≥ {routing.auto.smart_threshold} → smart, ≥ {routing.auto.balanced_threshold} → balanced, inaczej cheap.
+              </p>
+            )}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
             <CardTitle>Podgląd decyzji</CardTitle>
-            <CardDescription>Sprawdź, gdzie trafi prompt — bez wywoływania modelu.</CardDescription>
+            <CardDescription>Sprawdź, gdzie trafi prompt — bez wywoływania modelu. Przekreślone: brak klucza.</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={run} className="flex flex-col gap-3">
@@ -95,9 +120,9 @@ export default function RoutingPage() {
               </div>
             </form>
             {preview && (
-              <div className="mt-4 flex flex-col gap-2 text-sm">
+              <div className="mt-4 flex flex-col gap-3 text-sm">
                 <div>
-                  Tier: <span className="font-semibold">{preview.strategy}</span>
+                  Strategia: <span className="font-semibold">{preview.strategy}</span>
                   {preview.complexity != null && <span className="text-muted-foreground"> · złożoność {preview.complexity}</span>}
                 </div>
                 {preview.reasons.length > 0 && (
@@ -107,14 +132,26 @@ export default function RoutingPage() {
                     ))}
                   </ul>
                 )}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {preview.candidates.map((c, i) => (
-                    <span key={c.model} className="flex items-center gap-1.5">
-                      {i > 0 && <ArrowRight className="h-3 w-3 text-muted-foreground" />}
-                      <Badge tone={i === 0 ? "good" : "neutral"}>{c.model}</Badge>
-                    </span>
-                  ))}
-                </div>
+                {routing?.lanes.map((lane) => {
+                  const items = preview.candidates.map((c, i) => ({ ...c, i })).filter((c) => c.lane === lane);
+                  if (items.length === 0) return null;
+                  return (
+                    <div key={lane} className="flex flex-wrap items-center gap-1.5">
+                      <span className="w-20 text-xs text-muted-foreground">{LANE_LABEL[lane]}</span>
+                      {items.map((c, j) => (
+                        <span key={c.model} className="flex items-center gap-1.5">
+                          {j > 0 && <ArrowRight className="h-3 w-3 text-muted-foreground" />}
+                          <Badge
+                            tone={c.i === firstAvailable ? "good" : "neutral"}
+                            className={cn(!c.available && "line-through opacity-60")}
+                          >
+                            {c.model}
+                          </Badge>
+                        </span>
+                      ))}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </CardContent>
