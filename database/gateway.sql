@@ -173,3 +173,18 @@ CREATE TABLE IF NOT EXISTS gw_subscription_usage (
     reported_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, account_key)
 );
+-- Fakty o koncie od dostawcy poza oknami (np. darmowe resety, osiągnięty limit), tylko liczby/flagi
+ALTER TABLE gw_subscription_usage ADD COLUMN IF NOT EXISTS extras JSONB NOT NULL DEFAULT '{}';
+
+-- Historia odczytów: jeden wiersz na odczyt dostawcy (idempotentnie po observed_at),
+-- z niej liczymy potwierdzone resety i pulę dostępną po resecie. Retencja: 90 dni.
+-- Rollback: DROP TABLE gw_subscription_snapshots; ALTER TABLE gw_subscription_usage DROP COLUMN extras;
+CREATE TABLE IF NOT EXISTS gw_subscription_snapshots (
+    user_id     UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    account_key TEXT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    source      TEXT NOT NULL,
+    windows     JSONB NOT NULL DEFAULT '[]',
+    extras      JSONB NOT NULL DEFAULT '{}',
+    PRIMARY KEY (user_id, account_key, observed_at)
+);

@@ -2,39 +2,42 @@
 """
 AIGateway-X — kolektor zużycia abonamentów (Claude Pro/Max, ChatGPT Plus/Business).
 
-Działa na Twoim komputerze, nie na serwerze. Czyta liczniki limitów, które dostawcy
-przekazują swoim narzędziom, i wysyła do bramki tylko liczby: procent zużycia okna,
-czas resetu i liczbę tokenów zużytych w oknie. Tokeny logowania nie opuszczają komputera.
+Działa na Twoim komputerze, nie na serwerze. Pyta oficjalne narzędzia dostawców o liczniki
+limitów i wysyła do bramki tylko liczby: procent zużycia okna i czas resetu. Hasła, tokeny
+logowania i treści rozmów nie opuszczają komputera — kolektor ich nawet nie czyta.
 
-Źródła:
-  claude  — Claude Code przekazuje skryptowi status line pola rate_limits.five_hour / seven_day.
-            Podłącz `python agx_usage.py statusline` jako statusLine w ~/.claude/settings.json;
-            każde odświeżenie paska zapisuje ostatni odczyt do <claude_home>/agx-usage-statusline.json.
-            Tokeny w oknie liczone z transkryptów <claude_home>/projects/**/*.jsonl.
-  codex   — Codex CLI zapisuje w plikach sesji (<codex_home>/sessions/**/rollout-*.jsonl)
-            zdarzenia token_count z rate_limits (okno 5 h i tygodniowe) oraz typem planu.
+Źródła (tylko oficjalne narzędzia, żadnych nieudokumentowanych endpointów HTTP):
+  codex   — `codex app-server` (oficjalny Codex CLI albo codex.exe z rozszerzenia ChatGPT w VS Code),
+            metoda JSON-RPC account/rateLimits/read: okno 5 h i tygodniowe, % zużycia, reset, plan.
             Każde konto ChatGPT = osobny CODEX_HOME (np. ~/.codex-business, `CODEX_HOME=… codex login`).
+            Gdy Codex jest niedostępny: ostatni odczyt z plików sesji (<codex_home>/sessions).
+  claude  — Claude Code przekazuje skryptowi status line pola rate_limits.five_hour / seven_day.
+            Podłącz `python agx_usage.py statusline` jako statusLine w ~/.claude/settings.json.
+            Odczyt pojawia się tylko podczas pracy w Claude Code; poza tym wpis ręczny w dashboardzie.
 
-Opcjonalnie "live": true przy koncie odpytuje nieoficjalny endpoint zużycia dostawcy
-lokalnym tokenem logowania (ten sam, którego używa /usage w Claude Code i /status w Codex).
-Domyślnie wyłączone — endpointy są nieudokumentowane i mogą się zmienić.
+Tokeny liczone z lokalnych transkryptów to licznik Twojej pracy w narzędziu, nie saldo abonamentu.
+
+Wysyłka: nieudane raporty trafiają do ~/.agx-usage/outbox.jsonl i idą przy następnym uruchomieniu.
 
 Użycie:
   python agx_usage.py show                 # pokaż, co zostałoby wysłane
-  python agx_usage.py push                 # wyślij raz
+  python agx_usage.py push                 # wyślij raz (plus zaległe z bufora)
   python agx_usage.py push --loop 300      # wysyłaj co 5 minut
   python agx_usage.py statusline           # wywoływane przez Claude Code (stdin = JSON)
 
-Konfiguracja: ~/.agx-usage/config.json (albo --config), przykład w README bramki.
-Tylko biblioteka standardowa Pythona 3.9+.
+Konfiguracja: ~/.agx-usage/config.json (albo --config). Tylko biblioteka standardowa Pythona 3.9+.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import queue
+import shutil
 import socket
+import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -43,6 +46,8 @@ from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".agx-usage" / "config.json"
 STATUSLINE_CACHE = "agx-usage-statusline.json"
+OUTBOX_MAX = 500               # ~1,7 doby raportów co 5 min
+APP_SERVER_TIMEOUT = 30
 
 WINDOW_LABELS = {
     "five_hour": "5 godzin",
@@ -226,29 +231,17 @@ def claude_tokens(home: Path, windows: list[dict], now: float) -> None:
             w["tokens"], w["cached_tokens"] = totals[w["id"]]
 
 
-def claude_live(home: Path) -> list[dict]:
-    """Opcjonalnie: nieoficjalny endpoint zużycia (ten, z którego korzysta /usage w Claude Code)."""
-    creds = json.loads((home / ".credentials.json").read_text(encoding="utf-8"))["claudeAiOauth"]
-    data = http_json(
-        "https://api.anthropic.com/api/oauth/usage",
-        {"Authorization": f"Bearer {creds['accessToken']}", "anthropic-beta": "oauth-2025-04-20"},
-    )
-    return claude_windows_from_limits(data, "utilization")
-
-
 def collect_claude(account: dict, now: float | None = None) -> dict:
     now = now or now_ts()
     home = claude_home(account)
     snap = base_snapshot(account, "claude", claude_plan(home))
     try:
-        if account.get("live"):
-            snap["windows"], snap["source"], snap["observed_at"] = claude_live(home), "live", iso(now)
-        else:
-            cache = json.loads((home / STATUSLINE_CACHE).read_text(encoding="utf-8"))
-            snap["windows"] = claude_windows_from_limits(cache.get("rate_limits") or {}, "used_percentage")
-            snap["source"], snap["observed_at"] = "claude-code-statusline", iso(cache.get("observed_at"))
+        cache = json.loads((home / STATUSLINE_CACHE).read_text(encoding="utf-8"))
+        snap["windows"] = claude_windows_from_limits(cache.get("rate_limits") or {}, "used_percentage")
+        snap["source"], snap["observed_at"] = "claude-code-statusline", iso(cache.get("observed_at"))
     except FileNotFoundError:
-        snap["error"] = "Brak odczytu limitów — podłącz `agx_usage.py statusline` jako statusLine w Claude Code"
+        snap["error"] = ("Brak odczytu limitów — uruchom `claude` w terminalu (status line) "
+                         "albo wpisz stan ręcznie w dashboardzie")
     except Exception as e:  # noqa: BLE001 — błąd jednego konta nie blokuje pozostałych
         snap["error"] = f"{type(e).__name__}: {e}"[:300]
     if not snap["windows"]:
@@ -266,7 +259,95 @@ def codex_home(account: dict | None = None) -> Path:
     return expand(os.environ.get("CODEX_HOME") or "~/.codex")
 
 
+def codex_executable(config_path: str | None = None) -> str | None:
+    """Codex CLI z PATH, a gdy go nie ma — codex z rozszerzenia ChatGPT w VS Code (najnowsza wersja)."""
+    if config_path:
+        return str(expand(config_path))
+    for name in ("codex.cmd", "codex.exe", "codex") if os.name == "nt" else ("codex",):
+        found = shutil.which(name)
+        if found:
+            return found
+    candidates = []
+    for ext_root in (Path.home() / ".vscode" / "extensions", Path.home() / ".cursor" / "extensions"):
+        if ext_root.is_dir():
+            candidates += [p for p in ext_root.glob("openai.chatgpt-*/bin/*/codex*")
+                           if p.name in ("codex", "codex.exe") and p.is_file()]
+    return str(max(candidates, key=lambda p: p.stat().st_mtime)) if candidates else None
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    """Zamknięcie stdin kończy app-server; przy opornym procesie zabijamy całe drzewo (shim npm na Windows)."""
+    try:
+        proc.stdin.close()
+        proc.wait(timeout=5)
+        return
+    except Exception:  # noqa: BLE001
+        pass
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.kill()
+
+
+def codex_app_server(home: Path, exe: str | list[str], timeout: float = APP_SERVER_TIMEOUT) -> dict:
+    """Oficjalny `codex app-server` (JSON-RPC na stdio) → wynik account/rateLimits/read."""
+    env = {**os.environ, "CODEX_HOME": str(home)}
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    cmd = list(exe) if isinstance(exe, list) else [exe]
+    proc = subprocess.Popen(cmd + ["app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8",
+                            creationflags=flags)
+    lines: queue.Queue = queue.Queue()
+
+    def reader():
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    deadline = time.monotonic() + timeout
+
+    def send(msg: dict) -> None:
+        proc.stdin.write(json.dumps(msg) + "\n")
+        proc.stdin.flush()
+
+    def wait_for(msg_id: int) -> dict:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("codex app-server nie odpowiedział na czas")
+            try:
+                line = lines.get(timeout=left)
+            except queue.Empty:
+                continue
+            if line is None:
+                raise RuntimeError("codex app-server zakończył się przed odpowiedzią")
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("id") == msg_id:
+                if msg.get("error"):
+                    raise RuntimeError(str((msg["error"] or {}).get("message") or msg["error"])[:200])
+                return msg.get("result") or {}
+
+    try:
+        send({"id": 0, "method": "initialize",
+              "params": {"clientInfo": {"name": "agx_usage", "title": "AIGateway-X usage collector", "version": "2"}}})
+        wait_for(0)
+        send({"method": "initialized"})
+        send({"id": 1, "method": "account/read", "params": {}})
+        account = (wait_for(1).get("account") or {})
+        if not account:
+            raise PermissionError("konto niezalogowane")
+        send({"id": 2, "method": "account/rateLimits/read"})
+        return wait_for(2)
+    finally:
+        _stop(proc)
+
+
 def codex_windows_from_limits(rl: dict, event_ts: float | None) -> list[dict]:
+    """rate_limits w formacie plików sesji (snake_case)."""
     out = []
     prefix = "" if rl.get("limit_id") in (None, "codex") else f"{rl.get('limit_name') or rl['limit_id']} · "
     for key in ("primary", "secondary"):
@@ -282,6 +363,36 @@ def codex_windows_from_limits(rl: dict, event_ts: float | None) -> list[dict]:
         wid = key if not prefix else f"{rl.get('limit_id')}_{key}"
         out.append(window(wid, prefix + label, seconds, w["used_percent"], reset))
     return out
+
+
+def from_app_server(result: dict) -> tuple[list[dict], str | None, dict]:
+    """Wynik account/rateLimits/read (camelCase) → okna, plan i dodatkowe fakty o koncie."""
+    by_id = result.get("rateLimitsByLimitId") or {}
+    if not by_id and isinstance(result.get("rateLimits"), dict):
+        by_id = {result["rateLimits"].get("limitId") or "codex": result["rateLimits"]}
+    windows, plan, main = [], None, None
+    for lid in sorted(by_id, key=lambda k: k != "codex"):
+        rl = by_id[lid] or {}
+        converted = {"limit_id": lid, "limit_name": rl.get("limitName")}
+        for key in ("primary", "secondary"):
+            w = rl.get(key)
+            if isinstance(w, dict):
+                converted[key] = {"used_percent": w.get("usedPercent"), "window_minutes": w.get("windowDurationMins"),
+                                  "resets_at": w.get("resetsAt")}
+        windows += codex_windows_from_limits(converted, None)
+        plan = plan or rl.get("planType")
+        main = main or rl
+    main = main or {}
+    credits = main.get("credits") or {}
+    resets = result.get("rateLimitResetCredits") or {}
+    extras = {
+        "usage_allowed": result.get("ordinaryUsageAllowed"),
+        "limit_reached": main.get("rateLimitReachedType"),
+        "reset_credits_available": resets.get("availableCount"),
+        "credits_balance": credits.get("balance") if credits.get("hasCredits") else None,
+        "credits_unlimited": credits.get("unlimited") or None,
+    }
+    return windows, plan, {k: v for k, v in extras.items() if v is not None}
 
 
 def codex_scan(home: Path, since: float):
@@ -335,46 +446,36 @@ def codex_tokens(series, windows: list[dict], now: float) -> None:
         w["tokens"], w["cached_tokens"] = fresh, cached
 
 
-def codex_live(home: Path) -> tuple[list[dict], str | None]:
-    """Opcjonalnie: nieoficjalny endpoint zużycia (ten, z którego korzysta /status w Codex)."""
-    tokens = json.loads((home / "auth.json").read_text(encoding="utf-8"))["tokens"]
-    data = http_json(
-        "https://chatgpt.com/backend-api/wham/usage",
-        {"Authorization": f"Bearer {tokens['access_token']}", "ChatGPT-Account-Id": tokens.get("account_id") or ""},
-    )
-    rl = data.get("rate_limit") or {}
-    converted = {"limit_id": "codex"}
-    for src, dst in (("primary_window", "primary"), ("secondary_window", "secondary")):
-        w = rl.get(src)
-        if isinstance(w, dict):
-            converted[dst] = {
-                "used_percent": w.get("used_percent"),
-                "window_minutes": (w.get("limit_window_seconds") or 0) // 60 or None,
-                "resets_at": w.get("reset_at"),
-            }
-    return codex_windows_from_limits(converted, now_ts()), data.get("plan_type")
-
-
-def collect_codex(account: dict, now: float | None = None) -> dict:
+def collect_codex(account: dict, now: float | None = None, exe: str | list[str] | None = None) -> dict:
     now = now or now_ts()
     home = codex_home(account)
     latest, series = codex_scan(home, now - 604800 - 86400)
     snap = base_snapshot(account, "chatgpt", None)
-    try:
-        if account.get("live"):
-            snap["windows"], snap["plan"] = codex_live(home)
-            snap["source"], snap["observed_at"] = "live", iso(now)
-        elif latest:
-            observed = max(ts for ts, _ in latest.values())
-            for lid in sorted(latest, key=lambda k: k != "codex"):
-                ts, rl = latest[lid]
-                snap["windows"] += codex_windows_from_limits(rl, ts)
-                snap["plan"] = snap["plan"] or rl.get("plan_type")
-            snap["source"], snap["observed_at"] = "codex-logs", iso(observed)
-        else:
-            snap["error"] = f"Brak sesji Codex w {home} — zaloguj się i użyj Codex na tym koncie"
-    except Exception as e:  # noqa: BLE001
-        snap["error"] = f"{type(e).__name__}: {e}"[:300]
+    app_error = None
+    if exe and account.get("source") != "logs":
+        try:
+            if not home.is_dir():
+                raise FileNotFoundError(f"brak katalogu {home}")
+            snap["windows"], snap["plan"], snap["extras"] = from_app_server(codex_app_server(home, exe))
+            snap["plan"] = account.get("plan") or snap["plan"]
+            snap["source"], snap["observed_at"] = "codex-app-server", iso(now)
+        except PermissionError:
+            app_error = f"Konto niezalogowane w Codex — zaloguj: CODEX_HOME={home} codex login"
+        except Exception as e:  # noqa: BLE001
+            app_error = f"codex app-server: {type(e).__name__}: {e}"[:300]
+    elif not exe and account.get("source") != "logs":
+        app_error = "Nie znaleziono Codex (CLI ani rozszerzenia ChatGPT w VS Code) — tylko odczyt z plików sesji"
+    if snap["source"] == "none" and latest:
+        observed = max(ts for ts, _ in latest.values())
+        for lid in sorted(latest, key=lambda k: k != "codex"):
+            ts, rl = latest[lid]
+            snap["windows"] += codex_windows_from_limits(rl, ts)
+            snap["plan"] = snap["plan"] or rl.get("plan_type")
+        snap["source"], snap["observed_at"] = "codex-logs", iso(observed)
+    if snap["source"] == "none":
+        snap["error"] = app_error or f"Brak odczytu: zaloguj konto (CODEX_HOME={home} codex login)"
+    elif snap["source"] == "codex-logs" and app_error:
+        snap["error"] = app_error
     if not snap["windows"]:
         snap["windows"] = [window("primary", "5 godzin", 18000, None, None), window("secondary", "tydzień", 604800, None, None)]
     codex_tokens(series, snap["windows"], now)
@@ -392,6 +493,7 @@ def base_snapshot(account: dict, product: str, plan: str | None) -> dict:
         "source": "none",
         "observed_at": None,
         "windows": [],
+        "extras": {},
         "error": None,
     }
 
@@ -410,26 +512,72 @@ def load_config(path: Path) -> dict:
 
 def collect(config: dict) -> list[dict]:
     out = []
+    exe = codex_executable(config.get("codex_path"))
     for account in config.get("accounts") or DEFAULT_ACCOUNTS:
         kind = account.get("type")
         if kind == "claude":
             out.append(collect_claude(account))
         elif kind == "codex":
-            out.append(collect_codex(account))
+            out.append(collect_codex(account, exe=exe))
         else:
             print(f"Pomijam konto {account.get('key')}: nieznany type {kind!r} (claude|codex)", file=sys.stderr)
     return out
 
 
-def push(config: dict, accounts: list[dict]) -> dict:
+def outbox_path(config_path: Path) -> Path:
+    return config_path.parent / "outbox.jsonl"
+
+
+def read_outbox(path: Path) -> list[dict]:
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+def write_outbox(path: Path, reports: list[dict]) -> None:
+    reports = reports[-OUTBOX_MAX:]
+    if not reports:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in reports), encoding="utf-8")
+
+
+def send_report(config: dict, report: dict) -> dict:
     url = config.get("gateway_url", "").rstrip("/")
-    if not url or not config.get("api_key"):
-        raise SystemExit("W konfiguracji brakuje gateway_url albo api_key")
     return http_json(
         f"{url}/api/subscriptions/report",
         {"Authorization": f"Bearer {config['api_key']}", "X-App-ID": config.get("app_id", "usage-collector")},
-        {"host": socket.gethostname(), "accounts": accounts},
+        report,
     )
+
+
+def push(config: dict, accounts: list[dict], outbox: Path) -> tuple[int, int]:
+    """Wysyła zaległe raporty (od najstarszego) i bieżący. Zwraca (wysłane, w buforze)."""
+    if not config.get("gateway_url") or not str(config.get("api_key", "")).startswith("agx_"):
+        raise SystemExit("W konfiguracji brakuje gateway_url albo klucza api_key (agx_…)")
+    pending = read_outbox(outbox) + [{"host": socket.gethostname(), "accounts": accounts}]
+    sent = 0
+    try:
+        for report in pending:
+            send_report(config, report)
+            sent += 1
+    except urllib.error.HTTPError as e:
+        if 400 <= e.code < 500 and e.code not in (408, 429):
+            # Raport odrzucony (np. zły klucz) — ponawianie nic nie da, nie zapychamy bufora
+            write_outbox(outbox, pending[sent + 1:])
+            raise
+        write_outbox(outbox, pending[sent:])
+        raise
+    except (urllib.error.URLError, OSError):
+        write_outbox(outbox, pending[sent:])
+        raise
+    write_outbox(outbox, [])
+    return sent, 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -451,12 +599,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(collect(config), indent=2, ensure_ascii=False))
         return 0
 
+    outbox = outbox_path(args.config)
     while True:
         try:
-            result = push(config, collect(config))
-            print(f"{datetime.now():%H:%M:%S} wysłano: {result.get('accepted', '?')} kont", flush=True)
+            sent, _ = push(config, collect(config), outbox)
+            print(f"{datetime.now():%H:%M:%S} wysłano raportów: {sent}", flush=True)
         except (urllib.error.URLError, OSError) as e:
-            print(f"{datetime.now():%H:%M:%S} błąd wysyłki: {e}", file=sys.stderr, flush=True)
+            queued = len(read_outbox(outbox))
+            print(f"{datetime.now():%H:%M:%S} błąd wysyłki: {e} (w buforze: {queued})", file=sys.stderr, flush=True)
             if not args.loop:
                 return 1
         if not args.loop:

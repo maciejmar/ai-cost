@@ -140,12 +140,27 @@ export type SubscriptionWindow = {
   label: string;
   window_seconds: number | null;
   used_percent: number | null;
+  state: "unknown" | "idle" | "active" | "reset_predicted";
   remaining_percent: number | null;
   resets_at: string | null;
   renewed: boolean;
+  /** Lokalny licznik pracy w Claude Code / Codex — nie saldo abonamentu. */
   tokens: number | null;
   cached_tokens: number | null;
-  estimated_remaining_tokens: number | null;
+  last_reset: SubscriptionReset | null;
+};
+
+export type SubscriptionReset = {
+  window_id: string;
+  at: string;
+  confirmed_at: string;
+  used_before_percent: number;
+  remaining_after_percent: number;
+};
+
+export type SubscriptionHistory = {
+  points: { observed_at: string; source: string; windows: { id: string; label: string; used_percent: number | null }[] }[];
+  resets: SubscriptionReset[];
 };
 
 export type Subscription = {
@@ -160,6 +175,13 @@ export type Subscription = {
   reported_at: string;
   age_seconds: number | null;
   stale: boolean;
+  extras: {
+    usage_allowed?: boolean;
+    limit_reached?: string;
+    reset_credits_available?: number;
+    credits_balance?: string;
+    credits_unlimited?: boolean;
+  };
   windows: SubscriptionWindow[];
 };
 

@@ -65,24 +65,28 @@ oraz wymuszone `tool_choice` (`required`/konkretne narzędzie → `auto`). Bloki
 
 ## Abonamenty (Claude Pro/Max, ChatGPT Plus/Business)
 
-Zakładka **Abonamenty** pokazuje, ile zostało w bieżących oknach limitów (5 h i tygodniowym):
-procent zużycia, czas do resetu, tokeny zużyte w oknie i szacunek pozostałych tokenów.
-Ruch z claude.ai / chatgpt.com nie przechodzi przez bramkę, więc dane wysyła kolektor
-z komputera użytkownika — `app/collector/agx_usage.py` (Python 3.9+, bez zależności,
-do pobrania z dashboardu):
+Zakładka **Abonamenty** pokazuje, ile zostało w bieżących oknach limitów (5 h, tygodniowym
+i modelowych): procent zużycia, reset (przewidywany albo potwierdzony), pulę dostępną po
+potwierdzonym resecie i historię odczytów. Dostawcy podają tylko procenty — bramka nie
+przelicza ich na tokeny. Ruch z claude.ai / chatgpt.com nie przechodzi przez bramkę, więc dane
+wysyła kolektor z komputera użytkownika — `app/collector/agx_usage.py` (Python 3.9+, bez
+zależności, do pobrania z dashboardu). Korzysta wyłącznie z oficjalnych narzędzi dostawców:
 
-| Konto | Skąd procent i reset | Skąd tokeny |
-|-------|----------------------|-------------|
-| Claude Pro/Max | status line Claude Code (`rate_limits.five_hour/seven_day`) — `agx_usage.py statusline` jako `statusLine` w `~/.claude/settings.json` | transkrypty `~/.claude/projects/**/*.jsonl` |
-| ChatGPT Plus/Business | zdarzenia `token_count.rate_limits` w sesjach Codex (`<CODEX_HOME>/sessions`) — każde konto to osobny `CODEX_HOME` | te same zdarzenia (przyrost liczników) |
+| Konto | Źródło | Automatyzacja |
+|-------|--------|---------------|
+| ChatGPT Plus/Business | `codex app-server` → `account/rateLimits/read` (Codex CLI albo codex z rozszerzenia ChatGPT w VS Code); każde konto to osobny `CODEX_HOME`. Zapasowo: ostatnie zdarzenie `token_count` z `<CODEX_HOME>/sessions` | pełna, co 5 min |
+| Claude Pro/Max | status line Claude Code (`rate_limits.five_hour/seven_day`) — `agx_usage.py statusline` jako `statusLine` w `~/.claude/settings.json` | podczas pracy w Claude Code w terminalu; poza tym wpis ręczny w dashboardzie |
 
 Kolektor uwierzytelnia się kluczem aplikacji (`usage-collector`) i wysyła tylko liczby
-(`POST /api/subscriptions/report`); tokeny logowania nie opuszczają komputera. Ostatni odczyt
-na konto trafia do `gw_subscription_usage`; po czasie resetu okno pokazywane jest jako odnowione.
-Ograniczenia: limit Claude jest wspólny dla claude.ai i Claude Code, ale procent odświeża się
-dopiero przy użyciu Claude Code; dla ChatGPT widać limity Codex — limitów wiadomości czatu
-OpenAI nie udostępnia. Opcja `"live": true` przy koncie odpytuje nieoficjalne endpointy zużycia
-dostawców (nieudokumentowane, mogą się zmienić).
+(`POST /api/subscriptions/report`); hasła, tokeny logowania i treści rozmów nie opuszczają
+komputera. Bez sieci raporty czekają w `~/.agx-usage/outbox.jsonl`. Ostatni odczyt na konto
+trafia do `gw_subscription_usage`, każdy odczyt do `gw_subscription_snapshots` (idempotentnie
+po `observed_at`, retencja 90 dni). Reset jest *przewidywany*, gdy minął czas resetu bez nowego
+odczytu, i *potwierdzony*, gdy następny odczyt pokazał spadek zużycia — wtedy znamy pulę po
+resecie (może być niepełna). Endpointy: `GET /api/subscriptions`, `GET /api/subscriptions/{key}/history`,
+`POST /api/subscriptions/{key}/manual`. Ograniczenia: limitów wiadomości czatu chatgpt.com OpenAI
+nie udostępnia (nieznane); wielkość puli w tokenach i dostępność modeli po resecie — nieznane.
+Rollback migracji: `DROP TABLE gw_subscription_snapshots; ALTER TABLE gw_subscription_usage DROP COLUMN extras;`.
 
 ## Testy
 
