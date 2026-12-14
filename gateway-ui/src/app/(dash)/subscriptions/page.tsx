@@ -54,7 +54,7 @@ export default function SubscriptionsPage() {
       ) : (
         <div className="mb-6 grid gap-3 xl:grid-cols-2">
           {subs.map((s) => (
-            <SubscriptionCard key={s.key} s={s} onDelete={() => remove(s)} />
+            <SubscriptionCard key={s.key} s={s} onDelete={() => remove(s)} onSaved={load} />
           ))}
         </div>
       )}
@@ -63,8 +63,9 @@ export default function SubscriptionsPage() {
         <CardHeader>
           <CardTitle>Podłącz komputer</CardTitle>
           <CardDescription>
-            Ruch z claude.ai i chatgpt.com nie przechodzi przez bramkę. Kolektor czyta liczniki limitów, które dostawcy przekazują
-            Claude Code i Codex, i wysyła tu tylko procenty, czasy resetu i liczby tokenów. Tokeny logowania zostają na komputerze.
+            Ruch z claude.ai i chatgpt.com nie przechodzi przez bramkę. Kolektor pyta oficjalne narzędzia dostawców (Codex,
+            Claude Code) o liczniki limitów i wysyła tu tylko procenty i czasy resetu. Hasła, tokeny logowania i treści rozmów
+            zostają na komputerze.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4 text-sm">
@@ -78,14 +79,17 @@ export default function SubscriptionsPage() {
             — zapisz np. w <Code>C:\Users\…\.agx-usage\agx_usage.py</Code>.
           </Step>
           <Step n={3} title="Konfiguracja: ~/.agx-usage/config.json">
-            Każde konto ChatGPT to osobny katalog Codex. Drugie konto zaloguj poleceniem{" "}
-            <Code>$env:CODEX_HOME=&quot;$HOME\.codex-business&quot;; codex login</Code> (PowerShell).
+            Każde konto ChatGPT to osobny katalog Codex. Kolektor co 5 minut pyta oficjalny <Code>codex app-server</Code> o
+            limity konta — bez otwierania Codex. Działa z Codex CLI (<Code>npm install -g @openai/codex</Code>) albo z
+            rozszerzeniem ChatGPT w VS Code. Drugie konto zaloguj w PowerShell:{" "}
+            <Code>New-Item -ItemType Directory -Force $HOME\.codex-business; $env:CODEX_HOME=&quot;$HOME\.codex-business&quot;; codex login --device-auth</Code>
             <Pre>{config}</Pre>
           </Step>
-          <Step n={4} title="Claude: podłącz status line w Claude Code">
-            Claude Code przekazuje skryptowi status line procent zużycia okna 5 h i tygodniowego. Dodaj do{" "}
-            <Code>~/.claude/settings.json</Code>:
+          <Step n={4} title="Claude: status line w Claude Code albo wpis ręczny">
+            Anthropic udostępnia limity konta tylko w Claude Code, przez status line — odczyt pojawia się podczas pracy w Claude
+            Code w terminalu (rozszerzenie VS Code go nie uruchamia). Dodaj do <Code>~/.claude/settings.json</Code>:
             <Pre>{`"statusLine": { "type": "command", "command": "python C:/Users/…/.agx-usage/agx_usage.py statusline" }`}</Pre>
+            Między sesjami przepisz stan z claude.ai → Ustawienia → Użycie ikoną ołówka na karcie.
           </Step>
           <Step n={5} title="Wysyłaj co 5 minut">
             Sprawdź podgląd: <Code>python agx_usage.py show</Code>. Potem w Harmonogramie zadań Windows:
@@ -93,9 +97,8 @@ export default function SubscriptionsPage() {
             albo na Linux/macOS w cronie: <Code>*/5 * * * * python3 ~/.agx-usage/agx_usage.py push</Code>
           </Step>
           <p className="text-xs text-muted-foreground">
-            Opcja <Code>&quot;live&quot;: true</Code> przy koncie odpytuje nieoficjalny endpoint zużycia dostawcy (ten sam, którego
-            używa /usage w Claude Code i /status w Codex) lokalnym tokenem logowania — wtedy widać też zużycie z przeglądarki
-            bez otwierania narzędzia. Endpointy są nieudokumentowane i mogą przestać działać.
+            Bez sieci kolektor odkłada raporty do <Code>~/.agx-usage/outbox.jsonl</Code> i wysyła je przy następnym
+            uruchomieniu. Historia odczytów jest przechowywana 90 dni.
           </p>
         </CardContent>
       </Card>

@@ -28,6 +28,17 @@ export function int(n: number) {
   return new Intl.NumberFormat("pl-PL").format(n);
 }
 
+/** Data i godzina w strefie użytkownika (Europe/Warsaw), np. „15.12, 03:51”. */
+export function clock(isoTime: string) {
+  return new Date(isoTime).toLocaleString("pl-PL", {
+    timeZone: "Europe/Warsaw",
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function duration(seconds: number) {
   if (seconds <= 0) return "0s";
   if (seconds < 1) return `${Math.round(seconds * 1000)}ms`;
