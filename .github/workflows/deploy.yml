@@ -104,7 +104,7 @@ jobs:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           JUMP: ${{ secrets.DEPLOY_JUMP_HOST }}
-          PORT: ${{ secrets.DEPLOY_PORT }}
+          PORT: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
         run: |
           test -n "$HOST" && test -n "$USER" && test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS" && test -n "$DEPLOY_PATH" \
             || { echo "::error::Brak sekretów DEPLOY_* lub zmiennej DEPLOY_PATH w środowisku production"; exit 1; }
@@ -112,6 +112,7 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           # Bez StrictHostKeyChecking=no — klucze hostów muszą być w DEPLOY_KNOWN_HOSTS
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          echo "::notice::Port SSH: ${PORT:-22 (domyślny — brak DEPLOY_PORT)}"
           {
             echo "Host target"
             echo "  HostName $HOST"
