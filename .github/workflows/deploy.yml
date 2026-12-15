@@ -104,6 +104,7 @@ jobs:
           HOST: ${{ secrets.DEPLOY_HOST }}
           USER: ${{ secrets.DEPLOY_USER }}
           JUMP: ${{ secrets.DEPLOY_JUMP_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           test -n "$HOST" && test -n "$USER" && test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS" && test -n "$DEPLOY_PATH" \
             || { echo "::error::Brak sekretów DEPLOY_* lub zmiennej DEPLOY_PATH w środowisku production"; exit 1; }
@@ -115,6 +116,8 @@ jobs:
             echo "Host target"
             echo "  HostName $HOST"
             echo "  User $USER"
+            # Niestandardowy port SSH; HostKeyAlias — wpisy known_hosts bez [host]:port nadal pasują
+            if [ -n "$PORT" ]; then echo "  Port $PORT"; echo "  HostKeyAlias $HOST"; fi
             if [ -n "$JUMP" ]; then echo "  ProxyJump $JUMP"; fi
             echo "Host *"
             echo "  IdentityFile ~/.ssh/deploy"
