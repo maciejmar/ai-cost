@@ -1,6 +1,7 @@
 # CI/CD — AIGateway-X
 
-Produkcja: **https://ai-cost.webaby.io**, serwer `95.158.64.196` (Ubuntu, systemowy nginx 1.24 → kontenery na `127.0.0.1`).
+Produkcja: **https://ai-cost.webaby.io**, serwer `187.126.17.17` (Ubuntu, systemowy nginx → kontenery na `127.0.0.1`).
+SSH na porcie 22 — `DEPLOY_PORT` nie ustawiać. `95.158.64.196` to dawny serwer (inna maszyna za routerem) — nie wdrażać tam.
 
 | Workflow | Kiedy | Co robi |
 |---|---|---|
@@ -8,7 +9,7 @@ Produkcja: **https://ai-cost.webaby.io**, serwer `95.158.64.196` (Ubuntu, system
 | [`deploy.yml`](../.github/workflows/deploy.yml) | push na `master` / ręcznie | CI → obrazy `ghcr.io/maciejmar/ai-cost/{gateway,gateway-ui}:<sha>` + `latest` → SSH na serwer → [`deploy.sh`](deploy.sh) |
 
 ```
-internet ──443──▶ nginx (95.158.64.196) ── /v1, /api ──▶ 127.0.0.1:8190  gateway     ┐ docker compose
+internet ──443──▶ nginx (187.126.17.17) ── /v1, /api ──▶ 127.0.0.1:8190  gateway     ┐ docker compose
                   ai-cost.webaby.io      └─ /        ──▶ 127.0.0.1:3190  gateway-ui  │ (profil gateway)
                                                           postgres, redis (sieć wewnętrzna) ┘
 ```
@@ -19,7 +20,7 @@ internet ──443──▶ nginx (95.158.64.196) ── /v1, /api ──▶ 127
 
 **Rollback ręczny:** Actions → Deploy → Run workflow → `tag` = SHA commita, który ma wrócić.
 
-## Jednorazowa konfiguracja serwera 95.158.64.196
+## Jednorazowa konfiguracja serwera 187.126.17.17
 
 ### 1. Użytkownik i katalog wdrożenia
 
@@ -55,15 +56,15 @@ Odnawianie certyfikatu robi istniejący timer certbota (`systemctl list-timers |
 
 ```bash
 ssh-keygen -t ed25519 -f deploy_key -N "" -C "github-actions-deploy"
-ssh-copy-id -i deploy_key.pub deploy@95.158.64.196
-ssh-keyscan -t ed25519 95.158.64.196 > known_hosts      # porównaj z: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+ssh-copy-id -i deploy_key.pub deploy@187.126.17.17
+ssh-keyscan -t ed25519 187.126.17.17 > known_hosts      # porównaj z: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
 ### 4. GitHub → Settings → Environments → `production`
 
 | Nazwa | Typ | Wartość |
 |---|---|---|
-| `DEPLOY_HOST` | secret | `95.158.64.196` |
+| `DEPLOY_HOST` | secret | `187.126.17.17` |
 | `DEPLOY_USER` | secret | `deploy` |
 | `DEPLOY_SSH_KEY` | secret | zawartość `deploy_key` (prywatny) |
 | `DEPLOY_KNOWN_HOSTS` | secret | zawartość `known_hosts` |

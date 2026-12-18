@@ -304,13 +304,32 @@ export type AppIdea = {
   notes: string;
   synced_at: string;
   tasks: IdeaTask[];
+  spec_status: SpecStatus | null;
 };
+export type SpecStatus = "draft" | "accepted" | "rejected";
+export type AppSpec = {
+  markdown: string;
+  status: SpecStatus;
+  source: "claude" | "ai" | "user";
+  model: string | null;
+  feedback: string;
+  updated_at: string;
+};
+export type IdeaCard = {
+  idea: Omit<AppIdea, "tasks" | "spec_status">;
+  tasks: IdeaTask[];
+  spec: AppSpec | null;
+  source: BacklogSource | null;
+};
+export type Assessment = Pick<AppIdea, "category" | "ai_native" | "market_score" | "rationale" | "audience" | "mvp_size" | "notes">;
+export type AssessBatch = { assessed: string[]; errors: string[]; remaining: number };
 export type Backlog = { source: BacklogSource | null; ideas: AppIdea[] };
 export type ImportResult = {
   matched: number;
   unmatched: string[];
   tasks_added: number;
   tasks_skipped: number;
+  specs: number;
   ideas: number;
   tasks: number;
 };

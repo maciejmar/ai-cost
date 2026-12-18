@@ -326,3 +326,99 @@ async def test_connect_stores_encrypted_key_and_never_returns_it(monkeypatch):
     assert "PRIVATE KEY" not in body and "ENC" not in body
     assert ok.json()["source"]["sa_email"] == "agx@proj.iam.gserviceaccount.com"
     assert ok.json()["source"]["last_error"] == "Brak dostępu" and pool.row["sa_key_enc"] == "ENC"
+
+
+# ─── Ocena AI i specyfikacje ──────────────────────────────────────────────
+
+from app import ai_assist  # noqa: E402
+
+
+def test_parse_json_tolerates_fences_and_preamble():
+    assert ai_assist.parse_json('Oto ocena:\n```json\n{"market_score": 61}\n```') == {"market_score": 61}
+    with pytest.raises(ai_assist.AIError):
+        ai_assist.parse_json("brak")
+
+
+def test_clean_assessment_clamps_and_signs_rationale():
+    out = ai_assist.clean_assessment({"market_score": "140", "mvp_size": "xxl", "ai_native": 1,
+                                      "rationale": "Silny problem."}, "claude-x", "2026-12-18")
+    assert out["market_score"] == 100 and out["mvp_size"] == "M" and out["ai_native"] is True
+    assert out["rationale"].endswith("— ocena AI (claude-x, 2026-12-18)")
+    with pytest.raises(ai_assist.AIError):
+        ai_assist.clean_assessment({"market_score": "dużo"}, "m", "d")
+
+
+def test_clean_markdown_strips_code_fence():
+    assert ai_assist.clean_markdown("```markdown\n# Tytuł\n\ntekst\n```") == "# Tytuł\n\ntekst"
+
+
+@pytest.mark.asyncio
+async def test_assessment_is_written_to_sheet_by_id(fake):
+    await backlog.import_enrichment("user-1", PAYLOAD)          # nadaje ID w arkuszu
+    fields = ai_assist.clean_assessment({"market_score": 47, "category": "Dom", "mvp_size": "S",
+                                         "rationale": "R"}, "m", "2026-12-18")
+    await backlog.write_idea_fields("user-1", "APP-02", fields)
+    tab = "pomysły na apps"
+    assert fake.column(tab, "Szansa rynkowa (0–100)")[1] == 47
+    assert fake.column(tab, "Rozmiar MVP")[1] == "S"
+    assert fake.column(tab, "Tytuł")[1] == "Lampa z AI"
+
+
+@pytest.mark.asyncio
+async def test_import_stores_specs_for_matched_ideas(fake, monkeypatch):
+    calls = []
+
+    class Pool:
+        async def execute(self, sql, *args):
+            if "gw_app_specs" in sql:
+                calls.append(args)
+            return "INSERT 0 1"
+
+    monkeypatch.setattr(db, "pool", lambda: Pool())
+    payload = {**PAYLOAD, "specs": [{"idea": "APP-02", "markdown": "# APP-02 spec\n\ntreść"},
+                                    {"idea": "APP-02", "markdown": ""}]}
+    result = await backlog.import_enrichment("user-1", payload)
+    assert result["specs"] == 1 and calls[0][1:] == ("APP-02", "# APP-02 spec\n\ntreść")
+
+
+@pytest.mark.asyncio
+async def test_assess_endpoint_writes_sheet_then_db_and_accepted_spec_blocks_generation(monkeypatch):
+    from datetime import datetime, timezone
+    idea = {"user_id": "user-1", "idea_key": "APP-07", "row_no": 9, "title": "Agent cen", "description": "D",
+            "status": "", "category": "", "ai_native": False, "market_score": None, "rationale": "",
+            "audience": "", "mvp_size": "", "target_server": "", "notes": "", "synced_at": datetime.now(timezone.utc)}
+    executed, written = [], []
+
+    class Pool:
+        async def fetchrow(self, sql, *a):
+            if "gw_app_ideas" in sql:
+                return idea
+            return {"markdown": "# spec", "status": "accepted", "source": "claude", "model": None,
+                    "feedback": "", "updated_at": datetime.now(timezone.utc)}
+
+        async def fetch(self, sql, *a):
+            return []
+
+        async def execute(self, sql, *a):
+            executed.append(a)
+            return "UPDATE 1"
+
+    async def complete(user_id, system, prompt, max_tokens=2000):
+        assert "APP-07" in prompt
+        return '{"market_score": 58, "category": "Nieruchomości", "mvp_size": "M", "rationale": "OK"}', "model-x"
+
+    async def write_fields(user_id, key, fields):
+        written.append((key, fields))
+
+    monkeypatch.setattr(db, "pool", lambda: Pool())
+    monkeypatch.setattr(ai_assist, "complete", complete)
+    monkeypatch.setattr(backlog, "write_idea_fields", write_fields)
+    app = FastAPI()
+    app.include_router(backlog_router.router)
+    app.dependency_overrides[current_user] = lambda: {"id": "user-1", "role": "admin"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.post("/api/backlog/ideas/APP-07/assess")
+        g = await c.post("/api/backlog/ideas/APP-07/spec/generate")
+    assert r.status_code == 200 and r.json()["market_score"] == 58
+    assert written[0][0] == "APP-07" and executed[0][4] == 58
+    assert g.status_code == 409

@@ -22,7 +22,7 @@ make gateway                 # gateway :8090 + dashboard :3100 (profil `gateway`
 ```
 
 Pierwsze zarejestrowane konto zostaje adminem. Kolejne rejestracje działają tylko przy `GATEWAY_ALLOW_SIGNUP=true`.
-Produkcja: https://ai-cost.webaby.io (serwer 95.158.64.196, vhost [`nginx/ai-cost.webaby.io.conf`](../nginx/ai-cost.webaby.io.conf)).
+Produkcja: https://ai-cost.webaby.io (serwer 187.126.17.17, vhost [`nginx/ai-cost.webaby.io.conf`](../nginx/ai-cost.webaby.io.conf)).
 Wdrożenia robi GitHub Actions — patrz [`deploy/README.md`](../deploy/README.md).
 
 ## Użycie z agenta
@@ -126,6 +126,14 @@ znacznik „AI”, rozmiar MVP, serwer docelowy i zadania. Do wyboru są 3 palet
   Zmiana statusu w AGX wraca do arkusza.
 - **Import ocen:** `POST /api/backlog/import` (przycisk „Importuj oceny”) przyjmuje plik JSON z ocenami i rozbiciem
   na zadania. Import jest idempotentny i nie nadpisuje kolumn użytkownika (Tytuł, Opis, Status) ani wpisanego serwera.
+  Opcjonalne pole `specs: [{idea, markdown}]` dodaje specyfikacje jako szkice. Zaakceptowanych nie nadpisuje.
+- **Karta aplikacji** `/app-design/APP-xx` pokazuje specyfikację MVP sformatowaną z Markdown (`gw_app_specs`).
+  - Specyfikację można zaakceptować, odesłać do poprawy z uwagami, edytować, wgrać jako plik .md albo wygenerować
+    przez AI (`POST /api/backlog/ideas/{id}/spec/generate`, z uwzględnieniem uwag).
+  - **Ocena AI** (`POST …/ideas/{id}/assess`, zbiorczo `POST /api/backlog/assess-missing`) wpisuje kolumny oceny
+    do arkusza i bazy.
+  - Wywołania AI idą routingiem bramki przez klucze API użytkownika, nigdy przez abonamenty. Koszt księgowany jest
+    w aplikacji `agx-app-design`.
 - **Treść pomysłów nie trafia do repozytorium.** Żyje tylko w arkuszu i w bazie.
 
 ## Testy

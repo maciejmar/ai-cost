@@ -166,3 +166,56 @@ body {
 .app-design .ad-btn-primary { background: var(--ad-accent); color: var(--ad-bg); border-color: var(--ad-accent); }
 .app-design .ad-btn-primary:hover:not(:disabled) { box-shadow: 0 0 16px rgb(var(--ad-glow) / 0.5); }
 @media (prefers-reduced-motion: reduce) { .app-design .ad-row { transition: none; } }
+
+/* Specyfikacja (Markdown) w kolorach palety */
+.app-design .ad-prose { font-size: 0.9rem; line-height: 1.7; color: var(--ad-text); }
+.app-design .ad-prose > :first-child { margin-top: 0; }
+.app-design .ad-prose h1 {
+  font-size: 1.6rem; font-weight: 650; letter-spacing: -0.01em; line-height: 1.25; margin: 0 0 1rem;
+  color: var(--ad-accent); text-shadow: 0 0 18px rgb(var(--ad-glow) / 0.35);
+}
+.app-design .ad-prose h2 {
+  font-size: 1.1rem; font-weight: 600; margin: 2rem 0 0.75rem; padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--ad-border); display: flex; align-items: center; gap: 0.5rem;
+}
+.app-design .ad-prose h2::before {
+  content: ""; width: 4px; height: 1.05em; border-radius: 2px; background: var(--ad-accent);
+  box-shadow: 0 0 10px rgb(var(--ad-glow) / 0.6);
+}
+.app-design .ad-prose h3 { font-size: 0.98rem; font-weight: 600; margin: 1.4rem 0 0.5rem; color: var(--ad-accent-2); }
+.app-design .ad-prose p, .app-design .ad-prose ul, .app-design .ad-prose ol { margin: 0.6rem 0; }
+.app-design .ad-prose ul { list-style: none; padding-left: 1.1rem; }
+.app-design .ad-prose ul > li { position: relative; margin: 0.25rem 0; }
+.app-design .ad-prose ul > li::before {
+  content: ""; position: absolute; left: -0.85rem; top: 0.68em; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--ad-accent-2);
+}
+.app-design .ad-prose ol { list-style: decimal; padding-left: 1.4rem; }
+.app-design .ad-prose ol > li { margin: 0.25rem 0; padding-left: 0.2rem; }
+.app-design .ad-prose ol > li::marker { color: var(--ad-accent); font-weight: 600; }
+.app-design .ad-prose li > input[type="checkbox"] { accent-color: var(--ad-accent); margin-right: 0.4rem; }
+.app-design .ad-prose strong { color: var(--ad-text); font-weight: 650; }
+.app-design .ad-prose a { color: var(--ad-accent); text-decoration: underline; text-underline-offset: 2px; }
+.app-design .ad-prose blockquote {
+  margin: 1rem 0; padding: 0.6rem 0.9rem; border-left: 3px solid var(--ad-accent-2); border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--ad-accent-2) 8%, var(--ad-surface)); color: var(--ad-muted);
+}
+.app-design .ad-prose blockquote p { margin: 0.2rem 0; }
+.app-design .ad-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82em; padding: 0.1em 0.35em;
+  border-radius: 5px; background: var(--ad-raised); border: 1px solid var(--ad-border);
+}
+.app-design .ad-prose pre {
+  margin: 0.9rem 0; padding: 0.8rem 1rem; overflow-x: auto; border-radius: 10px;
+  background: var(--ad-bg); border: 1px solid var(--ad-border);
+}
+.app-design .ad-prose pre code { padding: 0; border: 0; background: none; font-size: 0.8rem; }
+.app-design .ad-prose hr { margin: 1.6rem 0; border: 0; border-top: 1px solid var(--ad-border); }
+.app-design .ad-prose .ad-table { margin: 0.9rem 0; overflow-x: auto; border: 1px solid var(--ad-border); border-radius: 10px; }
+.app-design .ad-prose table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.app-design .ad-prose th {
+  text-align: left; font-weight: 600; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em;
+  color: var(--ad-muted); background: var(--ad-raised); padding: 0.55rem 0.75rem;
+}
+.app-design .ad-prose td { padding: 0.55rem 0.75rem; border-top: 1px solid var(--ad-border); vertical-align: top; }
+.app-design .ad-prose tbody tr:hover td { background: color-mix(in srgb, var(--ad-raised) 60%, transparent); }

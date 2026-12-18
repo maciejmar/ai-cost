@@ -1,4 +1,4 @@
-# CD — push na master: CI → obrazy do GHCR → wdrożenie przez SSH na 95.158.64.196 (https://ai-cost.webaby.io).
+# CD — push na master: CI → obrazy do GHCR → wdrożenie przez SSH na 187.126.17.17 (https://ai-cost.webaby.io).
 # Ręczne uruchomienie z polem `tag` wdraża istniejący obraz bez budowania (np. rollback).
 #
 # Wymagane w Settings → Environments → production:

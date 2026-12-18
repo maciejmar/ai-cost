@@ -1,12 +1,13 @@
 """Backlog pomysłów (Google Sheets) — dashboard App design: połączenie, synchronizacja, import ocen."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .. import backlog, db, gsheets
+from .. import ai_assist, backlog, db, gsheets
 from ..deps import current_user
 from ..security import encrypt_secret
 
@@ -42,9 +43,24 @@ class TaskImport(BaseModel):
     priority:    int = Field(default=50, ge=0, le=100)
 
 
+class SpecImport(BaseModel):
+    idea:     str = Field(min_length=1, max_length=20)
+    markdown: str = Field(min_length=20, max_length=60000)
+
+
 class ImportIn(BaseModel):
     ideas: list[IdeaImport] = Field(default_factory=list, max_length=500)
     tasks: list[TaskImport] = Field(default_factory=list, max_length=1000)
+    specs: list[SpecImport] = Field(default_factory=list, max_length=200)
+
+
+class SpecIn(BaseModel):
+    markdown: str = Field(min_length=20, max_length=60000)
+
+
+class SpecStatusIn(BaseModel):
+    status:   Literal["draft", "accepted", "rejected"]
+    feedback: str = Field(default="", max_length=4000)
 
 
 class IdeaPatch(BaseModel):
@@ -72,6 +88,8 @@ async def overview(user: dict = Depends(current_user)):
         """SELECT id, title, description, kind, effort, fit, priority, status, source_ref, project, updated_at
              FROM gw_work_tasks WHERE user_id = $1 AND source = 'sheet' ORDER BY priority DESC, source_ref""",
         user["id"])
+    specs = {r["idea_key"]: r["status"] for r in await db.pool().fetch(
+        "SELECT idea_key, status FROM gw_app_specs WHERE user_id = $1", user["id"])}
     by_idea: dict[str, list] = {}
     for t in tasks:
         key = (t["project"] or "").split(" · ")[0]
@@ -83,7 +101,8 @@ async def overview(user: dict = Depends(current_user)):
         "source": await _source(user["id"]),
         "ideas": [
             {**{k: v for k, v in dict(i).items() if k not in ("user_id", "synced_at")},
-             "synced_at": i["synced_at"].isoformat(), "tasks": by_idea.get(i["idea_key"], [])}
+             "synced_at": i["synced_at"].isoformat(), "tasks": by_idea.get(i["idea_key"], []),
+             "spec_status": specs.get(i["idea_key"])}
             for i in ideas
         ],
     }
@@ -150,3 +169,142 @@ async def update_idea(idea_key: str, body: IdeaPatch, user: dict = Depends(curre
     if res == "UPDATE 0":
         raise HTTPException(404, "Nie ma takiego pomysłu")
     return {"idea_key": idea_key, "target_server": value}
+
+
+# ─── Karta aplikacji: specyfikacja i ocena AI ─────────────────────────────
+
+async def _idea(user_id, idea_key: str) -> dict:
+    row = await db.pool().fetchrow("SELECT * FROM gw_app_ideas WHERE user_id = $1 AND idea_key = $2", user_id, idea_key)
+    if not row:
+        raise HTTPException(404, "Nie ma takiego pomysłu — zsynchronizuj arkusz")
+    return dict(row)
+
+
+async def _tasks(user_id, idea_key: str) -> list[dict]:
+    rows = await db.pool().fetch(
+        """SELECT id, title, description, kind, effort, fit, priority, status, source_ref, updated_at
+             FROM gw_work_tasks WHERE user_id = $1 AND source = 'sheet' AND split_part(project, ' · ', 1) = $2
+            ORDER BY priority DESC, source_ref""", user_id, idea_key)
+    return [{**{k: r[k] for k in ("title", "description", "kind", "effort", "fit", "priority", "status")},
+             "id": str(r["id"]), "key": r["source_ref"], "updated_at": r["updated_at"].isoformat()} for r in rows]
+
+
+async def _spec(user_id, idea_key: str) -> dict | None:
+    row = await db.pool().fetchrow("SELECT * FROM gw_app_specs WHERE user_id = $1 AND idea_key = $2", user_id, idea_key)
+    if not row:
+        return None
+    d = {k: row[k] for k in ("markdown", "status", "source", "model", "feedback")}
+    d["updated_at"] = row["updated_at"].isoformat()
+    return d
+
+
+def _idea_out(i: dict) -> dict:
+    return {**{k: v for k, v in i.items() if k not in ("user_id", "synced_at")}, "synced_at": i["synced_at"].isoformat()}
+
+
+@router.get("/ideas/{idea_key}")
+async def idea_card(idea_key: str, user: dict = Depends(current_user)):
+    idea = await _idea(user["id"], idea_key)
+    return {"idea": _idea_out(idea), "tasks": await _tasks(user["id"], idea_key),
+            "spec": await _spec(user["id"], idea_key), "source": await _source(user["id"])}
+
+
+@router.put("/ideas/{idea_key}/spec")
+async def save_spec(idea_key: str, body: SpecIn, user: dict = Depends(current_user)):
+    """Własna specyfikacja (wgrany plik .md albo edycja) — wraca do statusu szkicu."""
+    await _idea(user["id"], idea_key)
+    await db.pool().execute(
+        """INSERT INTO gw_app_specs (user_id, idea_key, markdown, status, source) VALUES ($1, $2, $3, 'draft', 'user')
+           ON CONFLICT (user_id, idea_key) DO UPDATE SET markdown = EXCLUDED.markdown, status = 'draft',
+               source = 'user', model = NULL, updated_at = NOW()""",
+        user["id"], idea_key, body.markdown.strip(),
+    )
+    return await _spec(user["id"], idea_key)
+
+
+@router.post("/ideas/{idea_key}/spec/status")
+async def spec_status(idea_key: str, body: SpecStatusIn, user: dict = Depends(current_user)):
+    """Akceptacja odblokowuje zadania budowy tej aplikacji; „do poprawy” zapisuje uwagi do kolejnej wersji."""
+    res = await db.pool().execute(
+        "UPDATE gw_app_specs SET status = $3, feedback = $4, updated_at = NOW() WHERE user_id = $1 AND idea_key = $2",
+        user["id"], idea_key, body.status, body.feedback.strip(),
+    )
+    if res == "UPDATE 0":
+        raise HTTPException(404, "Ta aplikacja nie ma jeszcze specyfikacji")
+    return await _spec(user["id"], idea_key)
+
+
+@router.post("/ideas/{idea_key}/spec/generate")
+async def generate_spec(idea_key: str, user: dict = Depends(current_user)):
+    """Propozycja specyfikacji od AI (przez routing bramki). Przy statusie „do poprawy” uwzględnia uwagi."""
+    idea = await _idea(user["id"], idea_key)
+    current = await _spec(user["id"], idea_key)
+    if current and current["status"] == "accepted":
+        raise HTTPException(409, "Specyfikacja jest zaakceptowana — najpierw zmień jej status")
+    feedback = current["feedback"] if current and current["status"] == "rejected" else ""
+    try:
+        text, model = await ai_assist.complete(
+            user["id"], ai_assist.SPEC_SYSTEM,
+            ai_assist.spec_prompt(idea, await _tasks(user["id"], idea_key), feedback, current["markdown"] if current else ""),
+            max_tokens=6000,
+        )
+    except ai_assist.AIError as exc:
+        raise HTTPException(502, str(exc)) from None
+    md = ai_assist.clean_markdown(text)
+    if len(md) < 200:
+        raise HTTPException(502, "Model zwrócił zbyt krótką specyfikację — spróbuj ponownie")
+    await db.pool().execute(
+        """INSERT INTO gw_app_specs (user_id, idea_key, markdown, status, source, model) VALUES ($1, $2, $3, 'draft', 'ai', $4)
+           ON CONFLICT (user_id, idea_key) DO UPDATE SET markdown = EXCLUDED.markdown, status = 'draft', source = 'ai',
+               model = EXCLUDED.model, feedback = '', updated_at = NOW()""",
+        user["id"], idea_key, md, model,
+    )
+    return await _spec(user["id"], idea_key)
+
+
+async def _assess(user_id, idea: dict) -> dict:
+    others = [dict(r) for r in await db.pool().fetch(
+        "SELECT idea_key, title FROM gw_app_ideas WHERE user_id = $1 AND idea_key <> $2 ORDER BY row_no",
+        user_id, idea["idea_key"])]
+    text, model = await ai_assist.complete(user_id, ai_assist.ASSESS_SYSTEM, ai_assist.assess_prompt(idea, others),
+                                           max_tokens=1500)
+    fields = ai_assist.clean_assessment(ai_assist.parse_json(text), model,
+                                        datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    # Najpierw arkusz (źródło prawdy), potem kopia w bazie — następna synchronizacja i tak to potwierdzi
+    await backlog.write_idea_fields(user_id, idea["idea_key"], fields)
+    await db.pool().execute(
+        """UPDATE gw_app_ideas SET category = $3, ai_native = $4, market_score = $5, rationale = $6, audience = $7,
+                  mvp_size = $8, notes = $9 WHERE user_id = $1 AND idea_key = $2""",
+        user_id, idea["idea_key"], fields["category"], fields["ai_native"], fields["market_score"],
+        fields["rationale"], fields["audience"], fields["mvp_size"], fields["notes"],
+    )
+    return fields
+
+
+@router.post("/ideas/{idea_key}/assess")
+async def assess_idea(idea_key: str, user: dict = Depends(current_user)):
+    """Ocena szans rynkowych przez AI — nadpisuje kolumny oceny w arkuszu (Tytuł/Opis/Status bez zmian)."""
+    try:
+        return await _assess(user["id"], await _idea(user["id"], idea_key))
+    except (ai_assist.AIError, backlog.BacklogError, gsheets.SheetsError) as exc:
+        raise HTTPException(502, str(exc)) from None
+
+
+@router.post("/assess-missing")
+async def assess_missing(limit: int = Query(5, ge=1, le=10), user: dict = Depends(current_user)):
+    """Ocenia AI kolejne pomysły bez oceny (po kilka na wywołanie — UI woła w pętli i pokazuje postęp)."""
+    rows = await db.pool().fetch(
+        "SELECT * FROM gw_app_ideas WHERE user_id = $1 AND market_score IS NULL ORDER BY row_no LIMIT $2",
+        user["id"], limit)
+    done, errors = [], []
+    for r in rows:
+        try:
+            await _assess(user["id"], dict(r))
+            done.append(r["idea_key"])
+        except (ai_assist.AIError, backlog.BacklogError, gsheets.SheetsError) as exc:
+            errors.append(f"{r['idea_key']}: {exc}")
+            if isinstance(exc, ai_assist.AIError) and "Brak kluczy" in str(exc):
+                break
+    remaining = await db.pool().fetchval(
+        "SELECT COUNT(*) FROM gw_app_ideas WHERE user_id = $1 AND market_score IS NULL", user["id"])
+    return {"assessed": done, "errors": errors, "remaining": remaining}

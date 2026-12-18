@@ -1,119 +1,42 @@
 "use client";
 
 import {
+  ArrowRight,
   ArrowsClockwise,
   Brain,
-  Briefcase,
-  Buildings,
   CaretDown,
-  CheckCircle,
-  Church,
-  Circle,
-  CircleNotch,
-  Compass,
-  Cpu,
   FileText,
   FunnelSimple,
-  GameController,
-  GraduationCap,
   Hammer,
-  Heartbeat,
-  type Icon,
-  Lightning,
   LinkSimple,
-  MagnifyingGlass,
-  MusicNotes,
-  Palette,
   RocketLaunch,
-  ShieldCheck,
-  ShoppingBag,
   Sparkle,
-  StackSimple,
   Table as TableIcon,
-  TestTube,
-  Translate,
   UploadSimple,
-  UsersThree,
-  Wallet,
-  Warning,
-  XCircle,
 } from "@phosphor-icons/react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api,
-  type AppIdea,
-  type Backlog,
-  type IdeaTask,
-  type ImportResult,
-  type TaskFit,
-  type TaskKind,
-  type TaskStatus,
-} from "@/lib/api";
+  Alerts,
+  Block,
+  categoryIcon,
+  ideaHref,
+  isDup,
+  PalettePicker,
+  ScoreMeter,
+  SPEC_STATUS,
+  STATUS,
+  TaskList,
+  usePalette,
+} from "@/components/app-design/theme";
+import { api, type AppIdea, type AssessBatch, type Backlog, type IdeaTask, type ImportResult } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-// ─── Palety ───────────────────────────────────────────────────────────────
-const PALETTES = [
-  { id: "neon", name: "Neon Noir", swatch: ["#13112b", "#2ee6ff", "#ff3dd8"] },
-  { id: "emerald", name: "Emerald Circuit", swatch: ["#071d17", "#c2ff3d", "#2ef2c4"] },
-  { id: "ember", name: "Ember Wine", swatch: ["#22091b", "#ffb627", "#ff4f7b"] },
-] as const;
-type PaletteId = (typeof PALETTES)[number]["id"];
-const PALETTE_KEY = "agx-app-design-palette";
-
-// ─── Ikony: kategoria (po słowach kluczowych), rodzaj zadania, status ─────
-const CATEGORY_ICONS: [RegExp, Icon][] = [
-  [/agent|asystent|\bai\b/i, Brain],
-  [/finans|portfel|budżet|kredyt/i, Wallet],
-  [/nieruchom/i, Buildings],
-  [/gr[ay]|game/i, GameController],
-  [/eduk|nauk/i, GraduationCap],
-  [/zdrow/i, Heartbeat],
-  [/muzy/i, MusicNotes],
-  [/sprzęt|iot|hardware|elektron/i, Cpu],
-  [/zakup|handel|commerce|wymian/i, ShoppingBag],
-  [/społecz|social|media/i, UsersThree],
-  [/wiar|duchow|modlit/i, Church],
-  [/prac|zatrudn/i, Briefcase],
-  [/platform|saas|szablon/i, StackSimple],
-  [/bezpiecz|tożsam|autent|blockchain/i, ShieldCheck],
-  [/produktyw|organiz/i, Lightning],
-  [/język|tłumacz|czytan/i, Translate],
-];
-function categoryIcon(category: string): Icon {
-  return CATEGORY_ICONS.find(([re]) => re.test(category))?.[1] ?? Sparkle;
-}
-
-const KIND: Record<TaskKind, { label: string; icon: Icon }> = {
-  spec: { label: "specyfikacja", icon: FileText },
-  build: { label: "budowa", icon: Hammer },
-  test: { label: "testy", icon: TestTube },
-  review: { label: "przegląd", icon: MagnifyingGlass },
-  deploy: { label: "wdrożenie", icon: RocketLaunch },
-  research: { label: "research", icon: Compass },
-};
-const FIT: Record<TaskFit, string> = { any: "dowolne", claude: "Claude Code", chatgpt: "Codex" };
-// Kolory statusów zarezerwowane (good/warn/bad) i zawsze z ikoną + etykietą
-const STATUS: Record<TaskStatus, { label: string; icon: Icon; color: string }> = {
-  queued: { label: "do zrobienia", icon: Circle, color: "var(--ad-muted)" },
-  in_progress: { label: "w toku", icon: CircleNotch, color: "var(--ad-accent)" },
-  blocked: { label: "zablokowane", icon: Warning, color: "var(--ad-warn)" },
-  done: { label: "zrobione", icon: CheckCircle, color: "var(--ad-good)" },
-  dropped: { label: "porzucone", icon: XCircle, color: "var(--ad-bad)" },
-};
-
-function tier(score: number | null) {
-  if (score == null) return { label: "bez oceny", hot: false };
-  if (score >= 60) return { label: "wysoka", hot: true };
-  if (score >= 35) return { label: "średnia", hot: false };
-  return { label: "niska", hot: false };
-}
-
 type Sort = "score" | "id" | "tasks";
-const isDup = (i: AppIdea) => (/duplikat/i.test(i.notes) ? 1 : 0);
 
 // ─── Strona ───────────────────────────────────────────────────────────────
 export default function AppDesignPage() {
-  const [palette, setPalette] = useState<PaletteId>("neon");
+  const [palette, choosePalette] = usePalette();
   const [data, setData] = useState<Backlog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -128,15 +51,8 @@ export default function AppDesignPage() {
   }, []);
 
   useEffect(() => {
-    const saved = localStorage.getItem(PALETTE_KEY) as PaletteId | null;
-    if (saved && PALETTES.some((p) => p.id === saved)) setPalette(saved);
     load();
   }, [load]);
-
-  const choosePalette = (id: PaletteId) => {
-    setPalette(id);
-    localStorage.setItem(PALETTE_KEY, id);
-  };
 
   const run = async (fn: () => Promise<string | void>) => {
     setBusy(true);
@@ -172,11 +88,32 @@ export default function AppDesignPage() {
       return (
         `Zaimportowano oceny ${r.matched} pomysłów i ${r.tasks_added} nowych zadań` +
         (r.tasks_skipped ? ` (${r.tasks_skipped} już było)` : "") +
+        (r.specs ? `, ${r.specs} specyfikacji` : "") +
         (r.unmatched.length ? `. Nie znaleziono w arkuszu: ${r.unmatched.join(", ")}` : "")
       );
     });
 
+  // Ocena AI brakujących — po kilka na wywołanie, żeby pokazywać postęp i nie trzymać długiego żądania
+  const [progress, setProgress] = useState<string | null>(null);
+  const assessMissing = () =>
+    run(async () => {
+      let done = 0;
+      const errors: string[] = [];
+      for (let round = 0; round < 20; round++) {
+        const r = await api<AssessBatch>("/api/backlog/assess-missing?limit=3", { method: "POST" });
+        done += r.assessed.length;
+        errors.push(...r.errors);
+        setProgress(`Ocenianie przez AI… ${done} gotowych, zostało ${r.remaining}`);
+        await load();
+        if (!r.remaining || !r.assessed.length) break;
+      }
+      setProgress(null);
+      if (errors.length && !done) throw new Error(errors[0]);
+      return `AI oceniło ${done} pomysłów` + (errors.length ? ` · błędy: ${errors.slice(0, 3).join("; ")}` : "");
+    }).finally(() => setProgress(null));
+
   const source = data?.source ?? null;
+  const unrated = data?.ideas.filter((i) => i.market_score == null).length ?? 0;
 
   return (
     <div className="app-design -m-2 rounded-xl p-5 sm:p-7" data-palette={palette}>
@@ -190,25 +127,14 @@ export default function AppDesignPage() {
             App design
           </h1>
           <p className="mt-1 max-w-2xl text-sm" style={{ color: "var(--ad-muted)" }}>
-            Backlog aplikacji z arkusza Google z oceną szans rynkowych Claude&apos;a i rozbiciem na zadania, które
+            Backlog aplikacji z arkusza Google z oceną szans rynkowych (Claude / AI bramki), specyfikacjami do akceptacji i rozbiciem na zadania, które
             wykorzystują kończące się okna limitów abonamentów.
           </p>
         </div>
         <PalettePicker value={palette} onChange={choosePalette} />
       </header>
 
-      {error && (
-        <div className="mb-4 flex items-start gap-2 rounded-lg px-3 py-2 text-sm" style={{ border: "1px solid var(--ad-bad)", color: "var(--ad-bad)" }}>
-          <Warning weight="duotone" size={18} className="mt-0.5 shrink-0" />
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="mb-4 flex items-start gap-2 rounded-lg px-3 py-2 text-sm" style={{ border: "1px solid var(--ad-good)" }}>
-          <CheckCircle weight="duotone" size={18} className="mt-0.5 shrink-0" style={{ color: "var(--ad-good)" }} />
-          {notice}
-        </div>
-      )}
+      <Alerts error={error} notice={progress ?? notice} />
 
       {!data ? (
         <p className="text-sm" style={{ color: "var(--ad-muted)" }}>Ładowanie…</p>
@@ -216,7 +142,7 @@ export default function AppDesignPage() {
         <ConnectPanel onDone={(msg) => run(async () => msg)} />
       ) : (
         <>
-          <SourceBar source={source} busy={busy} onSync={sync} onImport={importFile} onReconnect={() => run(async () => {
+          <SourceBar source={source} busy={busy} unrated={unrated} onAssess={assessMissing} onSync={sync} onImport={importFile} onReconnect={() => run(async () => {
             await api("/api/backlog/source", { method: "DELETE" });
             return "Odłączono arkusz — połącz go ponownie poniżej";
           })} />
@@ -224,32 +150,6 @@ export default function AppDesignPage() {
           <IdeasTable ideas={data.ideas} onChanged={load} onError={setError} />
         </>
       )}
-    </div>
-  );
-}
-
-// ─── Przełącznik palet ────────────────────────────────────────────────────
-function PalettePicker({ value, onChange }: { value: PaletteId; onChange: (id: PaletteId) => void }) {
-  return (
-    <div className="ad-panel flex items-center gap-1 rounded-xl p-1" role="radiogroup" aria-label="Paleta kolorów">
-      <Palette weight="duotone" size={18} className="mx-2" style={{ color: "var(--ad-muted)" }} />
-      {PALETTES.map((p) => (
-        <button
-          key={p.id}
-          role="radio"
-          aria-checked={value === p.id}
-          onClick={() => onChange(p.id)}
-          className={cn("flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium", value === p.id && "ad-glow")}
-          style={{ background: value === p.id ? "var(--ad-raised)" : "transparent" }}
-        >
-          <span className="flex">
-            {p.swatch.map((c, i) => (
-              <span key={c} className="h-3.5 w-3.5 rounded-full" style={{ background: c, marginLeft: i ? -4 : 0, border: "1.5px solid var(--ad-bg)" }} />
-            ))}
-          </span>
-          {p.name}
-        </button>
-      ))}
     </div>
   );
 }
@@ -340,10 +240,12 @@ function ConnectPanel({ onDone }: { onDone: (msg: string) => void }) {
 }
 
 function SourceBar({
-  source, busy, onSync, onImport, onReconnect,
+  source, busy, unrated, onAssess, onSync, onImport, onReconnect,
 }: {
   source: NonNullable<Backlog["source"]>;
   busy: boolean;
+  unrated: number;
+  onAssess: () => void;
   onSync: () => void;
   onImport: (f: File) => void;
   onReconnect: () => void;
@@ -367,6 +269,11 @@ function SourceBar({
       <button className="ad-btn" disabled={busy} onClick={onSync}>
         <ArrowsClockwise weight="bold" size={16} className={busy ? "animate-spin" : ""} /> Synchronizuj
       </button>
+      {unrated > 0 && (
+        <button className="ad-btn ad-btn-primary" disabled={busy} onClick={onAssess} title="Ocena szans rynkowych przez AI bramki (Twoje klucze API, koszt w aplikacji agx-app-design)">
+          <Brain weight="duotone" size={16} /> Oceń AI brakujące ({unrated})
+        </button>
+      )}
       <button className="ad-btn" disabled={busy} onClick={() => input.current?.click()} title="Plik JSON z ocenami i zadaniami przygotowany przez Claude'a">
         <UploadSimple weight="duotone" size={16} /> Importuj oceny
       </button>
@@ -481,6 +388,7 @@ function IdeasTable({ ideas, onChanged, onError }: { ideas: AppIdea[]; onChanged
               <th className="px-3 py-2.5 font-medium">Kategoria</th>
               <th className="px-3 py-2.5 font-medium">Szansa rynkowa</th>
               <th className="px-3 py-2.5 font-medium">MVP</th>
+              <th className="px-3 py-2.5 font-medium">Specyfikacja</th>
               <th className="px-3 py-2.5 font-medium">Zadania</th>
               <th className="px-3 py-2.5 font-medium">Serwer</th>
               <th className="w-8" />
@@ -501,28 +409,6 @@ function IdeasTable({ ideas, onChanged, onError }: { ideas: AppIdea[]; onChanged
         </table>
       </div>
     </section>
-  );
-}
-
-function ScoreMeter({ score }: { score: number | null }) {
-  const t = tier(score);
-  return (
-    <div className="flex items-center gap-2.5">
-      <span className={cn("w-8 text-right text-base font-semibold tabular-nums", t.hot && "ad-neon")}>{score ?? "—"}</span>
-      <div className="h-1.5 w-24 overflow-hidden rounded-full" style={{ background: "var(--ad-border)" }} aria-hidden>
-        {score != null && (
-          <div
-            className="h-full rounded-full"
-            style={{
-              width: `${score}%`,
-              background: t.hot ? "var(--ad-accent)" : "color-mix(in srgb, var(--ad-accent) 55%, var(--ad-border))",
-              boxShadow: t.hot ? "0 0 10px rgb(var(--ad-glow) / 0.7)" : undefined,
-            }}
-          />
-        )}
-      </div>
-      <span className="text-xs" style={{ color: "var(--ad-muted)" }}>{t.label}</span>
-    </div>
   );
 }
 
@@ -565,7 +451,9 @@ function IdeaRow({
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{idea.title}</span>
+                <Link href={ideaHref(idea.idea_key)} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
+                  {idea.title}
+                </Link>
                 {idea.ai_native && (
                   <span className="rounded-full px-1.5 py-px text-[10px] font-bold tracking-wider" style={{ color: "var(--ad-bg)", background: "var(--ad-accent-2)", boxShadow: "0 0 10px rgb(var(--ad-glow-2) / 0.5)" }}>
                     AI
@@ -586,6 +474,7 @@ function IdeaRow({
         <td className="px-3 py-3 text-xs" style={{ color: "var(--ad-muted)" }}>{idea.category || "—"}</td>
         <td className="px-3 py-3"><ScoreMeter score={idea.market_score} /></td>
         <td className="px-3 py-3 font-mono text-xs">{idea.mvp_size || "—"}</td>
+        <td className="px-3 py-3"><SpecBadge idea={idea} /></td>
         <td className="px-3 py-3"><TaskProgress tasks={idea.tasks} /></td>
         <td className="whitespace-nowrap px-3 py-3 text-xs" style={{ color: idea.target_server ? "var(--ad-text)" : "var(--ad-muted)" }}>
           {idea.target_server || "nie wskazano"}
@@ -596,12 +485,28 @@ function IdeaRow({
       </tr>
       {open && (
         <tr style={{ background: "color-mix(in srgb, var(--ad-bg) 60%, transparent)" }}>
-          <td colSpan={7} className="px-4 pb-5 pt-2">
+          <td colSpan={8} className="px-4 pb-5 pt-2">
             <IdeaDetails idea={idea} onChanged={onChanged} onError={onError} />
           </td>
         </tr>
       )}
     </>
+  );
+}
+
+function SpecBadge({ idea }: { idea: AppIdea }) {
+  if (!idea.spec_status) {
+    return (
+      <Link href={ideaHref(idea.idea_key)} onClick={(e) => e.stopPropagation()} className="text-xs hover:underline" style={{ color: "var(--ad-muted)" }}>
+        brak — utwórz
+      </Link>
+    );
+  }
+  const S = SPEC_STATUS[idea.spec_status];
+  return (
+    <Link href={ideaHref(idea.idea_key)} onClick={(e) => e.stopPropagation()} className="flex items-center gap-1.5 whitespace-nowrap text-xs hover:underline" style={{ color: S.color }}>
+      <S.icon weight="duotone" size={16} /> {S.label}
+    </Link>
   );
 }
 
@@ -621,22 +526,15 @@ function IdeaDetails({ idea, onChanged, onError }: { idea: AppIdea; onChanged: (
     }
   };
 
-  const setStatus = async (task: IdeaTask, status: TaskStatus) => {
-    try {
-      const r = await api<{ sheet_error?: string }>(`/api/tasks/${task.id}`, { method: "PATCH", json: { status } });
-      if (r.sheet_error) onError(`Status zapisany w AGX, ale nie w arkuszu: ${r.sheet_error}`);
-      onChanged();
-    } catch (e) {
-      onError((e as Error).message);
-    }
-  };
-
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <div className="space-y-4 text-sm">
+        <Link href={ideaHref(idea.idea_key)} className="ad-btn ad-btn-primary w-fit">
+          <FileText weight="duotone" size={16} /> Karta aplikacji i specyfikacja <ArrowRight weight="bold" size={14} />
+        </Link>
         <Block title="Opis z arkusza">{idea.description || "—"}</Block>
         {idea.rationale && (
-          <Block title="Ocena Claude'a" accent>
+          <Block title="Ocena szans" accent>
             {idea.rationale}
           </Block>
         )}
@@ -653,63 +551,8 @@ function IdeaDetails({ idea, onChanged, onError }: { idea: AppIdea; onChanged: (
         <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--ad-muted)" }}>
           Zadania ({idea.tasks.length})
         </p>
-        {!idea.tasks.length ? (
-          <p className="text-sm" style={{ color: "var(--ad-muted)" }}>Brak zadań — dopisz je na karcie „Zadania” w arkuszu albo zaimportuj ocenę.</p>
-        ) : (
-          <ul className="space-y-2">
-            {idea.tasks.map((t) => {
-              const K = KIND[t.kind];
-              const S = STATUS[t.status];
-              return (
-                <li key={t.id} className="rounded-lg p-3" style={{ background: "var(--ad-surface)", border: "1px solid var(--ad-border)" }}>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <K.icon weight="duotone" size={18} style={{ color: "var(--ad-accent)" }} />
-                    <span className="font-medium">{t.title}</span>
-                    <span className="font-mono text-[11px]" style={{ color: "var(--ad-muted)" }}>{t.key}</span>
-                    <span className="ml-auto flex items-center gap-1.5 text-xs" style={{ color: S.color }}>
-                      <S.icon weight="duotone" size={16} />
-                      <select
-                        className="bg-transparent text-xs outline-none"
-                        style={{ color: S.color }}
-                        value={t.status}
-                        onChange={(e) => setStatus(t, e.target.value as TaskStatus)}
-                        aria-label="Status zadania"
-                      >
-                        {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k} style={{ color: "#000" }}>{v.label}</option>)}
-                      </select>
-                    </span>
-                  </div>
-                  {t.description && <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed" style={{ color: "var(--ad-muted)" }}>{t.description}</p>}
-                  <p className="mt-2 flex flex-wrap gap-x-3 text-[11px]" style={{ color: "var(--ad-muted)" }}>
-                    <span>{K.label}</span>
-                    <span>rozmiar {t.effort}</span>
-                    <span>{FIT[t.fit]}</span>
-                    <span>priorytet {t.priority}</span>
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <TaskList tasks={idea.tasks} onChanged={onChanged} onError={onError} />
       </div>
-    </div>
-  );
-}
-
-function Block({ title, children, accent, warn }: { title: string; children: ReactNode; accent?: boolean; warn?: boolean }) {
-  return (
-    <div
-      className="rounded-lg p-3"
-      style={{
-        background: "var(--ad-surface)",
-        border: `1px solid ${warn ? "var(--ad-warn)" : accent ? "color-mix(in srgb, var(--ad-accent) 45%, var(--ad-border))" : "var(--ad-border)"}`,
-      }}
-    >
-      <p className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: warn ? "var(--ad-warn)" : accent ? "var(--ad-accent)" : "var(--ad-muted)" }}>
-        {warn ? <Warning weight="duotone" size={14} /> : accent ? <Brain weight="duotone" size={14} /> : null}
-        {title}
-      </p>
-      <p className="whitespace-pre-line leading-relaxed">{children}</p>
     </div>
   );
 }

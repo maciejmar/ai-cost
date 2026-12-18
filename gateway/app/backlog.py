@@ -418,11 +418,12 @@ async def import_enrichment(user_id, payload: dict) -> dict:
                         new_rows))
         await gsheets.write(sa, sid, ups)
         stored = await _store(user_id, await _load(sa, settings))
+        specs = await store_specs(user_id, payload.get("specs", []), id_map)
     except (gsheets.SheetsError, BacklogError) as exc:
         await _record_error(user_id, str(exc))
         raise BacklogError(str(exc)) from None
     return {"matched": len(matched), "unmatched": unmatched, "tasks_added": len(new_rows),
-            "tasks_skipped": skipped, **stored}
+            "tasks_skipped": skipped, "specs": specs, **stored}
 
 
 async def _find_row(sa: dict, sid: str, tab: str, marker: str, key_header: str, key: str) -> tuple[int, dict] | None:
@@ -449,7 +450,8 @@ async def write_task_status(user_id, task_key: str, status: str) -> None:
             (gsheets.a1(TASKS_TAB, f"{col_letter(cols['status'])}{row}"), [[STATUS_PL.get(status, status)]])])
 
 
-async def write_idea_field(user_id, idea_key: str, field: str, value: str) -> None:
+async def write_idea_fields(user_id, idea_key: str, fields: dict) -> None:
+    """Zapis kolumn pomysłu w arkuszu (wiersz szukany po ID — odporne na sortowanie/wstawianie wierszy)."""
     settings = await _settings(user_id)
     sa = _sa(settings)
     tab = await _ideas_tab(sa, settings)
@@ -457,7 +459,33 @@ async def write_idea_field(user_id, idea_key: str, field: str, value: str) -> No
     if not found:
         raise BacklogError(f"Nie ma {idea_key} w arkuszu — zsynchronizuj")
     row, cols = found
-    await gsheets.write(sa, settings["sheet_id"], [(gsheets.a1(tab, f"{col_letter(cols[field])}{row}"), [[value]])])
+    await gsheets.write(sa, settings["sheet_id"], [
+        (gsheets.a1(tab, f"{col_letter(cols[f])}{row}"), [[sheet_value(f, v)]]) for f, v in fields.items()
+    ])
+
+
+async def write_idea_field(user_id, idea_key: str, field: str, value: str) -> None:
+    await write_idea_fields(user_id, idea_key, {field: value})
+
+
+async def store_specs(user_id, specs: list[dict], id_map: dict[str, str]) -> int:
+    """Specyfikacje z importu (źródło: Claude). Zaakceptowanych nie nadpisuje."""
+    n = 0
+    for sp in specs:
+        key = id_map.get(sp.get("idea"), sp.get("idea"))
+        md = str(sp.get("markdown") or "").strip()
+        if not key or not md:
+            continue
+        res = await db.pool().execute(
+            """INSERT INTO gw_app_specs (user_id, idea_key, markdown, status, source)
+               VALUES ($1, $2, $3, 'draft', 'claude')
+               ON CONFLICT (user_id, idea_key) DO UPDATE SET markdown = EXCLUDED.markdown, source = 'claude',
+                   status = 'draft', feedback = '', model = NULL, updated_at = NOW()
+               WHERE gw_app_specs.status <> 'accepted'""",
+            user_id, key, md[:60000],
+        )
+        n += res.endswith(" 1")
+    return n
 
 
 # ─── Pętla synchronizacji ────────────────────────────────────────────────────────────────────

@@ -279,3 +279,18 @@ CREATE TABLE IF NOT EXISTS gw_app_ideas (
     synced_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, idea_key)
 );
+
+-- Specyfikacje aplikacji z backlogu (markdown) — propozycje Claude'a/AI albo wgrane przez użytkownika.
+-- Akceptacja specyfikacji odblokowuje autonomiczne zadania budowy (etap 3). Treść tylko w bazie, nie w repo.
+-- Rollback: DROP TABLE gw_app_specs;
+CREATE TABLE IF NOT EXISTS gw_app_specs (
+    user_id     UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    idea_key    TEXT NOT NULL,
+    markdown    TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'accepted', 'rejected')),
+    source      TEXT NOT NULL DEFAULT 'user' CHECK (source IN ('claude', 'ai', 'user')),
+    model       TEXT,                               -- model, który wygenerował (source = 'ai')
+    feedback    TEXT NOT NULL DEFAULT '',           -- uwagi przy „do poprawy”
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, idea_key)
+);
