@@ -23,7 +23,11 @@ def _scrub(text: str, token: str) -> str:
 async def _call(token: str, method: str, payload: dict | None = None) -> dict:
     url = f"{get_settings().telegram_api_url.rstrip('/')}/bot{token}/{method}"
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        # local_address="0.0.0.0" wymusza IPv4: api.telegram.org ma też rekord AAAA, a kontenery Dockera
+        # zwykle nie mają trasy IPv6 — httpx nie robi fallbacku, więc bez tego łapał losowe ConnectError.
+        # retries ponawia tylko nieudane nawiązanie połączenia (bezpieczne, żądanie nie zostało wysłane).
+        transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=2)
+        async with httpx.AsyncClient(timeout=TIMEOUT, transport=transport) as client:
             res = await client.post(url, json=payload or {})
     except httpx.HTTPError as exc:
         raise NotifyError(_scrub(f"Telegram niedostępny: {type(exc).__name__}", token)) from None
