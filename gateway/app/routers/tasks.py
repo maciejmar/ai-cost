@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .. import db
+from .. import backlog, db
 from ..deps import current_user
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -84,11 +84,22 @@ async def update_task(task_id: UUID, body: TaskPatch, user: dict = Depends(curre
     )
     if not row:
         raise HTTPException(404, "Nie ma takiego zadania")
-    return _out(row)
+    out = _out(row)
+    # Zadanie z arkusza: status wraca do karty „Zadania” (arkusz jest źródłem prawdy przy synchronizacji)
+    if row["source"] == "sheet" and "status" in changes and row["source_ref"]:
+        try:
+            await backlog.write_task_status(user["id"], row["source_ref"], changes["status"])
+        except Exception as exc:              # zapis zwrotny nie blokuje zmiany w kolejce
+            out["sheet_error"] = str(exc)[:200]
+    return out
 
 
 @router.delete("/{task_id}", status_code=204)
 async def delete_task(task_id: UUID, user: dict = Depends(current_user)):
+    source = await db.pool().fetchval(
+        "SELECT source FROM gw_work_tasks WHERE id = $1 AND user_id = $2", task_id, user["id"])
+    if source == "sheet":
+        raise HTTPException(409, "To zadanie pochodzi z arkusza — ustaw status „porzucone” albo usuń wiersz w arkuszu")
     done = await db.pool().execute("DELETE FROM gw_work_tasks WHERE id = $1 AND user_id = $2", task_id, user["id"])
     if done.endswith(" 0"):
         raise HTTPException(404, "Nie ma takiego zadania")

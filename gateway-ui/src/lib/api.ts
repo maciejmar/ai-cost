@@ -266,3 +266,51 @@ export type WorkTask = {
   created_at: string;
   updated_at: string;
 };
+
+// ─── Backlog pomysłów (Google Sheets) — dashboard App design ──────────────
+export type BacklogSource = {
+  sheet_id: string;
+  sheet_url: string;
+  sa_email: string;
+  ideas_tab: string | null;
+  last_sync_at: string | null;
+  last_error: string | null;
+};
+export type IdeaTask = {
+  id: string;
+  key: string;
+  title: string;
+  description: string;
+  kind: TaskKind;
+  effort: TaskEffort;
+  fit: TaskFit;
+  priority: number;
+  status: TaskStatus;
+  updated_at: string;
+};
+export type AppIdea = {
+  idea_key: string;
+  row_no: number;
+  title: string;
+  description: string;
+  status: string;
+  category: string;
+  ai_native: boolean;
+  market_score: number | null;
+  rationale: string;
+  audience: string;
+  mvp_size: string;
+  target_server: string;
+  notes: string;
+  synced_at: string;
+  tasks: IdeaTask[];
+};
+export type Backlog = { source: BacklogSource | null; ideas: AppIdea[] };
+export type ImportResult = {
+  matched: number;
+  unmatched: string[];
+  tasks_added: number;
+  tasks_skipped: number;
+  ideas: number;
+  tasks: number;
+};

@@ -109,6 +109,25 @@ wiadomość na Telegram z propozycją do 3 zadań z kolejki (`/alerts` w dashboa
   `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/{id}`.
 - Rollback: `DROP TABLE gw_limit_alerts, gw_work_tasks, gw_notify_settings;` + `ALERTS_INTERVAL_S=0`.
 
+## Backlog pomysłów i dashboard App design (Google Sheets)
+
+Zakładka **App design** pokazuje bank pomysłów z arkusza Google: ocenę szans rynkowych, kategorię,
+znacznik „AI”, rozmiar MVP, serwer docelowy i zadania. Do wyboru są 3 palety (Neon Noir, Emerald Circuit, Ember Wine).
+
+- **Połączenie:** konto serwisowe Google (Sheets API, bez ról w projekcie), a w UI link do arkusza i plik klucza JSON.
+  Klucz jest szyfrowany Fernetem i nigdy nie wraca do przeglądarki. Arkusz trzeba udostępnić adresowi konta
+  serwisowego jako Edytor.
+- **Arkusz jest źródłem prawdy:**
+  - bramka dopisuje brakujące kolumny (ID, Kategoria, AI, Szansa rynkowa (0–100), Uzasadnienie oceny, Dla kogo,
+    Rozmiar MVP, Serwer docelowy, Uwagi). Kolumny są szukane po nagłówku, nie po pozycji;
+  - nadaje stałe ID (`APP-07`, `T-012`) i zakłada kartę **Zadania**;
+  - synchronizuje co `BACKLOG_SYNC_INTERVAL_S` (domyślnie 600 s, 0 = wyłączone).
+- **Zadania z karty „Zadania”** trafiają do kolejki proponowanej w alertach (`gw_work_tasks`, `source='sheet'`).
+  Zmiana statusu w AGX wraca do arkusza.
+- **Import ocen:** `POST /api/backlog/import` (przycisk „Importuj oceny”) przyjmuje plik JSON z ocenami i rozbiciem
+  na zadania. Import jest idempotentny i nie nadpisuje kolumn użytkownika (Tytuł, Opis, Status) ani wpisanego serwera.
+- **Treść pomysłów nie trafia do repozytorium.** Żyje tylko w arkuszu i w bazie.
+
 ## Testy
 
 ```bash

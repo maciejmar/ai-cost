@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     alerts_interval_s:   int = 120                            # 0 = pętla alertów wyłączona
     telegram_api_url:    str = "https://api.telegram.org"
 
+    # Backlog pomysłów (Google Sheets przez konto serwisowe) → dashboard App design + kolejka zadań
+    backlog_sync_interval_s: int = 600                        # 0 = bez automatycznej synchronizacji
+    google_token_url:        str = "https://oauth2.googleapis.com/token"
+    sheets_api_url:          str = "https://sheets.googleapis.com/v4"
+
     # Pliki
     gateway_routing_path: Path = _ROOT / "routing.yml"
     gateway_schema_path:  Path = _ROOT.parent / "database" / "gateway.sql"

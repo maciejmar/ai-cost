@@ -9,10 +9,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
-from . import alerts, db, providers
+from . import alerts, backlog, db, providers
 from .config import get_settings, validate_settings
 from .routers import (
-    apps, auth, credentials, notifications, pricing, proxy, stats, subscription_usage, subscriptions, tasks,
+    apps, auth, backlog as backlog_router, credentials, notifications, pricing, proxy, stats, subscription_usage, subscriptions, tasks,
 )
 
 structlog.configure(
@@ -33,12 +33,13 @@ async def lifespan(_app: FastAPI):
         raise RuntimeError("Invalid configuration: " + "; ".join(problems))
     await db.init()
     await providers.init()
-    alerts_task = asyncio.create_task(alerts.run_forever())
+    loops = [asyncio.create_task(alerts.run_forever()), asyncio.create_task(backlog.run_forever())]
     log.info("Gateway ready")
     yield
-    alerts_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await alerts_task
+    for task in loops:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
     await providers.close()
     await db.close()
 
@@ -65,5 +66,6 @@ async def health():
 for r in (
     proxy.router, auth.router, apps.router, credentials.router, pricing.router, stats.router,
     subscription_usage.router, subscriptions.router, notifications.router, tasks.router,
+    backlog_router.router,
 ):
     app.include_router(r)

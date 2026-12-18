@@ -1,6 +1,8 @@
 "use client";
 
-import { BarChart3, BellRing, Boxes, Building2, CreditCard, Gauge, KeyRound, LogOut, Route, Tags, Users } from "lucide-react";
+import {
+  BarChart3, BellRing, Boxes, Building2, CreditCard, Gauge, KeyRound, LogOut, Route, Sparkles, Tags, Users,
+} from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -13,6 +15,7 @@ const NAV = [
   { href: "/", label: "Przegląd", icon: Gauge },
   { href: "/subscriptions", label: "Abonamenty", icon: CreditCard },
   { href: "/alerts", label: "Alerty", icon: BellRing },
+  { href: "/app-design", label: "App design", icon: Sparkles },
   { href: "/costs", label: "Koszty", icon: BarChart3 },
   { href: "/org-usage", label: "Zużycie API", icon: Building2 },
   { href: "/apps", label: "Aplikacje i klucze", icon: Boxes },

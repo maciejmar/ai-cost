@@ -243,3 +243,39 @@ CREATE TABLE IF NOT EXISTS gw_work_tasks (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS gw_work_tasks_queue ON gw_work_tasks (user_id, status, priority DESC);
+
+-- ─── Backlog pomysłów (Google Sheets) → dashboard App design ──────────────────────────────────
+-- Rollback: DROP TABLE gw_app_ideas, gw_backlog_settings;
+-- Źródłem prawdy jest arkusz; tu jest kopia do dashboardu i kolejki zadań (gw_work_tasks, source='sheet').
+
+-- Połączenie z arkuszem: klucz konta serwisowego Google zaszyfrowany Fernetem (jak klucze upstream)
+CREATE TABLE IF NOT EXISTS gw_backlog_settings (
+    user_id        UUID PRIMARY KEY REFERENCES gw_users(id) ON DELETE CASCADE,
+    sheet_id       TEXT NOT NULL,
+    sa_email       TEXT NOT NULL,                 -- komu udostępnić arkusz (Edytor)
+    sa_key_enc     TEXT NOT NULL,                 -- cały JSON konta serwisowego, zaszyfrowany
+    ideas_tab      TEXT,                          -- nazwa karty z pomysłami (wykryta po nagłówku „Tytuł”)
+    last_sync_at   TIMESTAMPTZ,
+    last_error     TEXT,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Pomysły z arkusza (+ kolumny oceny dopisane przez Claude'a: kategoria, AI, szansa rynkowa…)
+CREATE TABLE IF NOT EXISTS gw_app_ideas (
+    user_id        UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    idea_key       TEXT NOT NULL,                 -- kolumna „ID” w arkuszu, np. APP-07
+    row_no         INTEGER NOT NULL,              -- numer wiersza w arkuszu (do zapisu zwrotnego)
+    title          TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    status         TEXT NOT NULL DEFAULT '',      -- „Status wykonania” (wolny tekst z arkusza)
+    category       TEXT NOT NULL DEFAULT '',
+    ai_native      BOOLEAN NOT NULL DEFAULT FALSE,
+    market_score   SMALLINT CHECK (market_score BETWEEN 0 AND 100),
+    rationale      TEXT NOT NULL DEFAULT '',
+    audience       TEXT NOT NULL DEFAULT '',
+    mvp_size       TEXT NOT NULL DEFAULT '',
+    target_server  TEXT NOT NULL DEFAULT '',
+    notes          TEXT NOT NULL DEFAULT '',
+    synced_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, idea_key)
+);
