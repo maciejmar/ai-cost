@@ -1,16 +1,19 @@
 """AIGateway-X — wejście aplikacji (uvicorn app.main:app)."""
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 import structlog
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
-from . import db, providers
+from . import alerts, db, providers
 from .config import get_settings, validate_settings
-from .routers import apps, auth, credentials, pricing, proxy, stats, subscription_usage, subscriptions
+from .routers import (
+    apps, auth, credentials, notifications, pricing, proxy, stats, subscription_usage, subscriptions, tasks,
+)
 
 structlog.configure(
     processors=[
@@ -30,8 +33,12 @@ async def lifespan(_app: FastAPI):
         raise RuntimeError("Invalid configuration: " + "; ".join(problems))
     await db.init()
     await providers.init()
+    alerts_task = asyncio.create_task(alerts.run_forever())
     log.info("Gateway ready")
     yield
+    alerts_task.cancel()
+    with suppress(asyncio.CancelledError):
+        await alerts_task
     await providers.close()
     await db.close()
 
@@ -57,6 +64,6 @@ async def health():
 
 for r in (
     proxy.router, auth.router, apps.router, credentials.router, pricing.router, stats.router,
-    subscription_usage.router, subscriptions.router,
+    subscription_usage.router, subscriptions.router, notifications.router, tasks.router,
 ):
     app.include_router(r)

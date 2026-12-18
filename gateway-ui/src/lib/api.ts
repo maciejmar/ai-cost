@@ -219,3 +219,50 @@ export type SubscriptionUsageReports = {
   reports: SubscriptionUsageReport[];
   balance_note: string;
 };
+
+// ─── Alerty o kończących się oknach limitów ──────────────────────────────
+
+export type WindowClass = "short" | "week" | "long";
+export type AlertRule = { enabled?: boolean; leads_min: number[]; min_remaining: number };
+
+export type NotifySettings = {
+  enabled: boolean;
+  telegram: { token_hint: string | null; bot: string | null; chat_connected: boolean; chat_name: string | null };
+  rules: Record<WindowClass, AlertRule>;
+  default_rules: Record<WindowClass, AlertRule>;
+  quiet_from: number;
+  quiet_to: number;
+};
+
+export type SentAlert = {
+  account_key: string;
+  account_label: string | null;
+  window_id: string;
+  lead_min: number;
+  remaining_percent: number | null;
+  resets_at: string | null;
+  sent_at: string;
+  status: "sent" | "failed";
+  error: string | null;
+};
+
+export type TaskKind = "spec" | "build" | "test" | "review" | "deploy" | "research";
+export type TaskEffort = "S" | "M" | "L";
+export type TaskFit = "claude" | "chatgpt" | "any";
+export type TaskStatus = "queued" | "in_progress" | "blocked" | "done" | "dropped";
+
+export type WorkTask = {
+  id: string;
+  title: string;
+  description: string;
+  project: string;
+  kind: TaskKind;
+  effort: TaskEffort;
+  fit: TaskFit;
+  priority: number;
+  status: TaskStatus;
+  source: string;
+  source_ref: string | null;
+  created_at: string;
+  updated_at: string;
+};

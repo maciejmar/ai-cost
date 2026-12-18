@@ -188,3 +188,58 @@ CREATE TABLE IF NOT EXISTS gw_subscription_snapshots (
     extras      JSONB NOT NULL DEFAULT '{}',
     PRIMARY KEY (user_id, account_key, observed_at)
 );
+
+-- ─── Alerty o kończących się oknach limitów + kolejka zadań do wykorzystania puli ─────────────
+-- Rollback: DROP TABLE gw_limit_alerts, gw_work_tasks, gw_notify_settings;
+
+-- Ustawienia powiadomień per użytkownik. Token bota szyfrowany Fernetem (jak klucze upstream).
+-- rules = {"short": {"leads_min": [60], "min_remaining": 40}, "week": {...}, "long": {...}}
+CREATE TABLE IF NOT EXISTS gw_notify_settings (
+    user_id            UUID PRIMARY KEY REFERENCES gw_users(id) ON DELETE CASCADE,
+    enabled            BOOLEAN NOT NULL DEFAULT TRUE,
+    telegram_token_enc TEXT,
+    telegram_token_hint TEXT,
+    telegram_chat_id   TEXT,
+    telegram_bot       TEXT,                 -- @nazwa bota (z getMe)
+    telegram_chat_name TEXT,
+    rules              JSONB NOT NULL DEFAULT '{}',
+    quiet_from         SMALLINT NOT NULL DEFAULT 23 CHECK (quiet_from BETWEEN 0 AND 23),  -- godz. Europe/Warsaw:
+    quiet_to           SMALLINT NOT NULL DEFAULT 7  CHECK (quiet_to   BETWEEN 0 AND 23),  -- w tym czasie bez dźwięku
+    updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Wysłane alerty: jeden na (konto, okno, cykl okna, próg czasowy) — idempotencja przy wielu workerach
+CREATE TABLE IF NOT EXISTS gw_limit_alerts (
+    user_id           UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    account_key       TEXT NOT NULL,
+    window_id         TEXT NOT NULL,
+    cycle             TIMESTAMPTZ NOT NULL,         -- resets_at zaokrąglony do 15 min
+    lead_min          INTEGER NOT NULL,
+    remaining_percent REAL,
+    resets_at         TIMESTAMPTZ,
+    channel           TEXT NOT NULL DEFAULT 'telegram',
+    status            TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'failed')),
+    error             TEXT,
+    task_ids          UUID[] NOT NULL DEFAULT '{}',
+    sent_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, account_key, window_id, cycle, lead_min)
+);
+
+-- Kolejka zadań, którymi można wykorzystać kończącą się pulę (źródło: backlog pomysłów lub ręcznie)
+CREATE TABLE IF NOT EXISTS gw_work_tasks (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id     UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    project     TEXT NOT NULL DEFAULT '',                -- aplikacja/pomysł, którego dotyczy
+    kind        TEXT NOT NULL DEFAULT 'build' CHECK (kind IN ('spec', 'build', 'test', 'review', 'deploy', 'research')),
+    effort      TEXT NOT NULL DEFAULT 'M' CHECK (effort IN ('S', 'M', 'L')),  -- S ≤ 1 h, M ≤ 1 dzień, L > 1 dzień
+    fit         TEXT NOT NULL DEFAULT 'any' CHECK (fit IN ('claude', 'chatgpt', 'any')),
+    priority    SMALLINT NOT NULL DEFAULT 50 CHECK (priority BETWEEN 0 AND 100),
+    status      TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'in_progress', 'blocked', 'done', 'dropped')),
+    source      TEXT NOT NULL DEFAULT 'manual',
+    source_ref  TEXT,                                    -- np. wiersz arkusza
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS gw_work_tasks_queue ON gw_work_tasks (user_id, status, priority DESC);

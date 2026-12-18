@@ -12,6 +12,7 @@ pyjwt==2.*
 bcrypt==4.*
 cryptography==43.*
 pyyaml==6.*
+tzdata==2025.*          # strefa Europe/Warsaw w alertach (slim image / Windows nie mają bazy stref)
 
 # testy
 pytest==8.*

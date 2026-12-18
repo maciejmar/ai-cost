@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     # Raportowanie
     usd_pln_rate: float = 4.00
 
+    # Alerty o kończących się oknach limitów abonamentów
+    gateway_public_url:  str = "https://ai-cost.webaby.io"   # linki w powiadomieniach
+    alerts_interval_s:   int = 120                            # 0 = pętla alertów wyłączona
+    telegram_api_url:    str = "https://api.telegram.org"
+
     # Pliki
     gateway_routing_path: Path = _ROOT / "routing.yml"
     gateway_schema_path:  Path = _ROOT.parent / "database" / "gateway.sql"

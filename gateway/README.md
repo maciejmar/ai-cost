@@ -88,6 +88,27 @@ resecie (może być niepełna). Endpointy: `GET /api/subscriptions`, `GET /api/s
 nie udostępnia (nieznane); wielkość puli w tokenach i dostępność modeli po resecie — nieznane.
 Rollback migracji: `DROP TABLE gw_subscription_snapshots; ALTER TABLE gw_subscription_usage DROP COLUMN extras;`.
 
+## Alerty o kończących się oknach limitów (Telegram)
+
+Gdy okno limitu abonamentu zaraz się zresetuje, a dużo puli zostało niewykorzystane, bramka wysyła
+wiadomość na Telegram z propozycją do 3 zadań z kolejki (`/alerts` w dashboardzie).
+
+- **Źródło danych** — ostatnie odczyty kolektora (`gw_subscription_usage`); alert tylko dla okna w stanie
+  `active` (zużycie > 0, reset w przyszłości), nie na podstawie odczytu starszego niż całe okno.
+- **Reguły** (edytowalne w UI) per klasa okna: `short` ≤ 6 h (domyślnie 60 min przed resetem, gdy zostało ≥ 40%),
+  `week` ≤ 8 dni (24 h i 6 h, ≥ 30%), `long` (72 h, ≥ 50%). Cisza nocna 23–7 (Europe/Warsaw) = wiadomość bez dźwięku.
+- **Idempotencja** — przed wysyłką wiersz w `gw_limit_alerts` na (konto, okno, cykl = reset zaokrąglony do 15 min, próg);
+  pętla (`ALERTS_INTERVAL_S`, domyślnie 120 s, `0` = wyłączona) działa na jednej replice dzięki blokadzie w Redisie.
+  Błąd wysyłki: 2 ponowienia w kolejnych przebiegach, potem wpis `failed` widoczny w historii.
+- **Propozycje zadań** — `gw_work_tasks` (`/api/tasks`); dobór wg narzędzia (Claude Code / Codex / dowolne),
+  priorytetu i czasu do resetu (≤ 2 h → tylko S, ≤ 24 h → S/M).
+- **Telegram** — oficjalne Bot API. Token bota szyfrowany Fernetem, nigdy nie wraca z API ani nie trafia do logów
+  (komunikaty błędów są z niego czyszczone). Łączenie czatu: `/start` do bota → „Wykryj czat” (`getUpdates`).
+- Endpointy: `GET/PUT /api/notifications`, `PUT/DELETE /api/notifications/telegram`,
+  `POST /api/notifications/telegram/detect`, `POST /api/notifications/test`, `GET /api/notifications/alerts`,
+  `GET/POST /api/tasks`, `PATCH/DELETE /api/tasks/{id}`.
+- Rollback: `DROP TABLE gw_limit_alerts, gw_work_tasks, gw_notify_settings;` + `ALERTS_INTERVAL_S=0`.
+
 ## Testy
 
 ```bash
