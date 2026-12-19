@@ -333,3 +333,21 @@ async def test_task_patch_only_touches_whitelisted_columns(monkeypatch):
     assert patched.status_code == 200 and empty.status_code == 422 and bad.status_code == 422
     query, args = pool.queries[1]
     assert "SET status = $3, updated_at" in query and "user_id = $2" in query and args[2] == "done"
+
+
+def test_backlog_suggestions_when_queue_is_empty():
+    ideas = [
+        {"idea_key": "APP-28", "title": "Agent cen", "market_score": 62, "notes": "", "spec_status": "draft"},
+        {"idea_key": "APP-29", "title": "Kopia", "market_score": 62, "notes": "Duplikat APP-28", "spec_status": None},
+        {"idea_key": "APP-74", "title": "Promocje", "market_score": 58, "notes": "", "spec_status": None},
+        {"idea_key": "APP-01", "title": "Gotowa", "market_score": 50, "notes": "", "spec_status": "accepted"},
+        {"idea_key": "APP-05", "title": "Nowa", "market_score": None, "notes": "", "spec_status": None},
+    ]
+    out = alerts.backlog_suggestions(ideas, "https://ai-cost.webaby.io/")
+    assert [t["project"] for t in out] == ["APP-28", "APP-74", "APP-05"]
+    assert out[0]["title"].startswith("Przejrzyj") and out[1]["title"].startswith("Napisz specyfikację")
+    assert out[2]["title"].startswith("Oceń") and out[0]["url"] == "https://ai-cost.webaby.io/app-design/APP-28"
+    a = {"account_label": "Claude Pro", "window_label": "5 h", "minutes_left": 50, "remaining_percent": 70,
+         "resets_at": NOW + timedelta(minutes=50), "product": "claude"}
+    msg = alerts.build_message(a, out, "https://x")
+    assert "propozycje z banku pomysłów" in msg and "/app-design/APP-74" in msg

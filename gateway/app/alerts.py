@@ -123,6 +123,34 @@ def pick_tasks(tasks: list[dict], product: str, minutes_left: float, limit: int 
     return best[:limit]
 
 
+def backlog_suggestions(ideas: list[dict], public_url: str, limit: int = 3) -> list[dict]:
+    """Gdy kolejka zadań jest pusta: propozycje z banku pomysłów (specyfikacja/ocena najlepszych aplikacji).
+
+    `ideas` — wiersze gw_app_ideas z dołączonym `spec_status`, już posortowane od najwyższej oceny."""
+    base = public_url.rstrip("/")
+    out: list[dict] = []
+    for i in ideas:
+        if len(out) >= limit:
+            break
+        if "duplikat" in (i.get("notes") or "").lower() or i.get("spec_status") == "accepted":
+            continue
+        key, title = i["idea_key"], i["title"]
+        score = f" (szansa {i['market_score']}/100)" if i.get("market_score") is not None else ""
+        if i.get("spec_status") in ("draft", "rejected"):
+            what = ("Popraw specyfikację wg uwag" if i["spec_status"] == "rejected"
+                    else "Przejrzyj i dopracuj propozycję specyfikacji")
+            desc = (f"{what}{score}: doprecyzuj zakres MVP, źródła danych i ryzyka. "
+                    f"Gotową wersję wgraj na karcie i zaakceptuj.")
+        elif i.get("market_score") is None:
+            what, desc = "Oceń szanse rynkowe", "Konkurencja, bariery, model przychodu — wynik wpisz w arkusz albo kliknij „Oceń przez AI”."
+        else:
+            what = "Napisz specyfikację MVP"
+            desc = f"Problem, persona, zakres MVP, dane, architektura, ryzyka, plan zadań{score}. Wgraj .md na karcie."
+        out.append({"id": None, "title": f"{what}: {title}", "project": key, "kind": "spec", "effort": "S",
+                    "description": desc, "url": f"{base}/app-design/{key}", "from_backlog": True})
+    return out
+
+
 def fmt_left(minutes: float) -> str:
     minutes = int(round(minutes))
     if minutes < 60:
@@ -153,7 +181,10 @@ def build_message(alert: dict, tasks: list[dict], public_url: str) -> str:
         lines.append(f"<i>Odczyt sprzed {fmt_left(age / 60)} — zużycie mogło od tego czasu wzrosnąć.</i>")
     lines.append("")
     if tasks:
-        lines.append(f"💡 <b>Co warto teraz zrobić w {e(tool)}</b>")
+        if all(t.get("from_backlog") for t in tasks):
+            lines.append(f"💡 <b>Kolejka zadań jest pusta — propozycje z banku pomysłów na {e(tool)}</b>")
+        else:
+            lines.append(f"💡 <b>Co warto teraz zrobić w {e(tool)}</b>")
         for i, t in enumerate(tasks, 1):
             meta = " · ".join(filter(None, [
                 e(t.get("project") or ""), KIND_LABEL.get(t.get("kind"), t.get("kind") or ""),
@@ -162,6 +193,8 @@ def build_message(alert: dict, tasks: list[dict], public_url: str) -> str:
             lines.append(f"{i}. <b>{e(_clip(t['title'], 90))}</b>" + (f" — {meta}" if meta else ""))
             if t.get("description"):
                 lines.append(f"    {e(_clip(t['description'], 160))}")
+            if t.get("url"):
+                lines.append(f"    {e(t['url'])}")
     else:
         lines.append("💡 Kolejka zadań jest pusta — dodaj zadania w AIGateway-X, a będę je tu proponował.")
     lines += ["", f"🔗 {e(public_url.rstrip('/'))}/alerts"]
@@ -188,6 +221,17 @@ async def load_tasks(user_id) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+async def load_ideas(user_id) -> list[dict]:
+    rows = await db.pool().fetch(
+        """SELECT i.idea_key, i.title, i.market_score, i.notes, s.status AS spec_status
+             FROM gw_app_ideas i LEFT JOIN gw_app_specs s ON s.user_id = i.user_id AND s.idea_key = i.idea_key
+            WHERE i.user_id = $1
+            ORDER BY i.market_score DESC NULLS LAST, i.row_no LIMIT 40""",
+        user_id,
+    )
+    return [dict(r) for r in rows]
+
+
 async def check_user(settings: dict, now: datetime) -> int:
     """Sprawdza konta jednego użytkownika; zwraca liczbę wysłanych alertów."""
     token = decrypt_secret(settings["telegram_token_enc"] or "")
@@ -200,9 +244,14 @@ async def check_user(settings: dict, now: datetime) -> int:
     if not alerts:
         return 0
     tasks = await load_tasks(user_id)
+    ideas: list[dict] | None = None
     sent = 0
     for a in alerts:
         picked = pick_tasks(tasks, a["product"], a["minutes_left"])
+        if not picked:
+            if ideas is None:
+                ideas = await load_ideas(user_id)
+            picked = backlog_suggestions(ideas, get_settings().gateway_public_url)
         # Rezerwacja przed wysyłką: wiersz na każdy osiągnięty próg; wysyłamy tylko, gdy coś jest nowe
         new = await db.pool().fetch(
             """
@@ -212,7 +261,7 @@ async def check_user(settings: dict, now: datetime) -> int:
             ON CONFLICT DO NOTHING RETURNING lead_min
             """,
             user_id, a["account_key"], a["window_id"], a["cycle"], a["leads"],
-            a["remaining_percent"], a["resets_at"], [t["id"] for t in picked],
+            a["remaining_percent"], a["resets_at"], [t["id"] for t in picked if t.get("id")],
         )
         if not new:
             continue
