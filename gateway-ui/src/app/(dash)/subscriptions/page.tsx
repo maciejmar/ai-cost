@@ -3,6 +3,7 @@
 import { Download } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/stat";
+import { ResetTimeline } from "@/components/reset-timeline";
 import { SubscriptionCard } from "@/components/subscription-card";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, type Subscription } from "@/lib/api";
@@ -52,11 +53,14 @@ export default function SubscriptionsPage() {
       ) : subs.length === 0 ? (
         <p className="mb-6 text-sm text-muted-foreground">Brak raportów. Podłącz komputer według instrukcji poniżej.</p>
       ) : (
+        <>
+        <ResetTimeline subs={subs} />
         <div className="mb-6 grid gap-3 xl:grid-cols-2">
           {subs.map((s) => (
             <SubscriptionCard key={s.key} s={s} onDelete={() => remove(s)} onSaved={load} />
           ))}
         </div>
+        </>
       )}
 
       <Card>
