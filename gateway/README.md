@@ -136,6 +136,33 @@ znacznik „AI”, rozmiar MVP, serwer docelowy i zadania. Do wyboru są 3 palet
     w aplikacji `agx-app-design`.
 - **Treść pomysłów nie trafia do repozytorium.** Żyje tylko w arkuszu i w bazie.
 
+## Agent lokalny (Claude Code / Codex na abonamencie)
+
+`app/collector/agx_worker.py` działa na komputerze użytkownika, obok kolektora. Używa jego konfiguracji
+(`~/.agx-usage/config.json`, klucz `agx_`).
+
+- **Instalacja:** `python agx_worker.py install` zakłada zadanie harmonogramu `agx-worker` (co 5 min).
+  `uninstall` je usuwa, `status` pokazuje ostatnie sesje.
+- **Kiedy agent pracuje:**
+  - okno 5 h kończy się z niewykorzystaną pulą — te same progi co alerty (domyślnie 60 min przed resetem, ≥40%);
+  - albo trwają godziny nocne (domyślnie 1:00–7:00, nie startuje, gdy jakieś okno ma <10%).
+- **Ustawienia:** dashboard → Alerty → Agent lokalny (`off` / `start` / `full`, godziny nocne).
+- **Przebieg sesji:**
+  1. Bramka rezerwuje zadanie (`POST /api/worker/claim`; status „w toku”, także w arkuszu).
+  2. Wykonawca uruchamia oficjalne CLI:
+     - Claude: `claude -p --permission-mode dontAsk` z listą dozwolonych narzędzi, bez `git push`, SSH, Dockera,
+       curl;
+     - ChatGPT: `codex exec -s workspace-write`, `CODEX_HOME` konta.
+  3. Każda aplikacja ma lokalne repo `~/Documents/AGX/apps/APP-xx`, gałąź `agx/APP-xx`, `SPEC.md` z dashboardu,
+     `NOTES.md` jako pamięć między sesjami. Commity robi wykonawca.
+  4. Raport (`POST /api/worker/runs/{id}/finish`) zawiera tylko status, liczbę commitów i plików oraz krótkie
+     podsumowanie. Idzie na Telegram, a zadanie zmienia status w kolejce i arkuszu.
+- **Zakres pracy:**
+  - budowa tylko według zaakceptowanej specyfikacji;
+  - `start` = specyfikacje/research + zadania budowy S;
+  - wdrożeń agent nie robi nigdy.
+- **Logi agenta** zostają lokalnie w `~/.agx-usage/worker/logs`.
+
 ## Testy
 
 ```bash

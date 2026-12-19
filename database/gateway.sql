@@ -294,3 +294,39 @@ CREATE TABLE IF NOT EXISTS gw_app_specs (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (user_id, idea_key)
 );
+
+-- ─── Lokalny agent (Claude Code / Codex na komputerze użytkownika) ────────────────────────────
+-- Rollback: DROP TABLE gw_worker_runs, gw_worker_settings;
+-- mode: off — nie rusza; start — specyfikacje/research + małe (S) zadania budowy aplikacji z zaakceptowaną
+-- specyfikacją; full — wszystko poza wdrożeniem. Wdrożenia zawsze robi człowiek.
+CREATE TABLE IF NOT EXISTS gw_worker_settings (
+    user_id       UUID PRIMARY KEY REFERENCES gw_users(id) ON DELETE CASCADE,
+    mode          TEXT NOT NULL DEFAULT 'start' CHECK (mode IN ('off', 'start', 'full')),
+    night_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    night_from    SMALLINT NOT NULL DEFAULT 1 CHECK (night_from BETWEEN 0 AND 23),   -- godz. Europe/Warsaw
+    night_to      SMALLINT NOT NULL DEFAULT 7 CHECK (night_to BETWEEN 0 AND 23),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS gw_worker_runs (
+    id          UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id     UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    task_id     UUID REFERENCES gw_work_tasks(id) ON DELETE SET NULL,
+    task_key    TEXT,
+    task_title  TEXT NOT NULL,
+    idea_key    TEXT,
+    account_key TEXT NOT NULL,
+    product     TEXT NOT NULL,
+    host        TEXT,
+    reason      TEXT NOT NULL CHECK (reason IN ('window', 'night')),
+    status      TEXT NOT NULL DEFAULT 'running'
+                CHECK (status IN ('running', 'done', 'continue', 'blocked', 'failed', 'aborted')),
+    branch      TEXT,
+    commits     INT NOT NULL DEFAULT 0,
+    files       INT NOT NULL DEFAULT 0,
+    summary     TEXT NOT NULL DEFAULT '',
+    started_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deadline    TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS gw_worker_runs_recent ON gw_worker_runs (user_id, started_at DESC);

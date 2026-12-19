@@ -12,7 +12,7 @@ from prometheus_client import make_asgi_app
 from . import alerts, backlog, db, providers
 from .config import get_settings, validate_settings
 from .routers import (
-    apps, auth, backlog as backlog_router, credentials, notifications, pricing, proxy, stats, subscription_usage, subscriptions, tasks,
+    apps, auth, backlog as backlog_router, credentials, notifications, pricing, proxy, stats, subscription_usage, subscriptions, tasks, worker as worker_router,
 )
 
 structlog.configure(
@@ -66,6 +66,6 @@ async def health():
 for r in (
     proxy.router, auth.router, apps.router, credentials.router, pricing.router, stats.router,
     subscription_usage.router, subscriptions.router, notifications.router, tasks.router,
-    backlog_router.router,
+    backlog_router.router, worker_router.router,
 ):
     app.include_router(r)

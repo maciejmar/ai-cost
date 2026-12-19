@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Table, Td, Th } from "@/components/ui/table";
+import { WorkerCard } from "@/components/worker-card";
 import {
   api,
   type AlertRule,
@@ -87,6 +88,7 @@ export default function AlertsPage() {
         <RulesCard settings={settings} onChange={setSettings} />
       </div>
       <div className="mt-3 grid gap-3">
+        <WorkerCard />
         <TasksCard tasks={tasks} onChange={load} />
         <HistoryCard history={history} />
       </div>
@@ -420,7 +422,7 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
         )}
         {tasks.length === 0 ? (
           <p className="text-muted-foreground">
-            Kolejka jest pusta. Dodaj zadania ręcznie — w kolejnym etapie zasilę ją automatycznie z arkusza pomysłów.
+            Kolejka jest pusta. Dodaj zadania tutaj, na karcie „Zadania” w arkuszu albo importem ocen w App design.
           </p>
         ) : (
           <Table>
