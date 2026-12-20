@@ -44,7 +44,7 @@ def test_short_window_alerts_within_lead_when_much_is_left():
 @pytest.mark.parametrize("used,resets_in", [
     (30.0, timedelta(minutes=90)),     # jeszcze za wcześnie (próg 60 min)
     (75.0, timedelta(minutes=30)),     # zostało tylko 25% < 40%
-    (0.0, timedelta(minutes=30)),      # idle — okno nie wystartowało, reset nic nie znaczy
+    (0.0, timedelta(hours=5)),         # idle — okno nie wystartowało (reset = odczyt + 5 h)
     (30.0, timedelta(minutes=-5)),     # reset już minął
     (None, None),                      # brak odczytu
 ])

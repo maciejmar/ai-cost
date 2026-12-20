@@ -183,7 +183,15 @@ def detect_resets(snapshots: list[dict]) -> list[dict]:
     return out
 
 
-def present_window(w: dict, now: datetime, last_reset: dict | None = None) -> dict:
+def _not_started(resets_at: datetime | None, observed: datetime | None, span: int) -> bool:
+    """Nieużywane okno raportuje reset = chwila odczytu + długość okna (liczy się od teraz)."""
+    if resets_at is None or observed is None or not span:
+        return True
+    return abs((resets_at - observed).total_seconds() - span) <= 300
+
+
+def present_window(w: dict, now: datetime, last_reset: dict | None = None,
+                   observed: datetime | None = None) -> dict:
     """Stan okna na teraz.
 
     state: unknown — brak odczytu; idle — 0% zużycia (okno startuje przy pierwszym użyciu, więc czas
@@ -192,13 +200,21 @@ def present_window(w: dict, now: datetime, last_reset: dict | None = None) -> di
     used = w.get("used_percent")
     renewed = used is not None and resets_at is not None and resets_at <= now
     tokens, cached = w.get("tokens"), w.get("cached_tokens")
+    span = w.get("window_seconds") or 0
+    next_estimate = None
     if used is None:
         state = "unknown"
     elif renewed:
+        # Okna wielodniowe mają stały harmonogram — następny reset to kolejna wielokrotność długości okna.
+        # Okna kilkugodzinne startują od pierwszego użycia, więc dla nich nic nie zgadujemy.
+        if span >= 86400:
+            steps = int((now - resets_at).total_seconds() // span) + 1
+            next_estimate = resets_at + timedelta(seconds=span * steps)
         state, used, tokens, cached, resets_at = "reset_predicted", 0.0, None, None, None
-    elif used == 0:
+    elif used == 0 and _not_started(resets_at, observed, span):
         state, resets_at = "idle", None
     else:
+        # 0% po zaokrągleniu, ale okno już biegnie (reset ≠ odczyt + długość okna) — termin jest prawdziwy
         state = "active"
     return {
         "id": w.get("id"),
@@ -209,6 +225,7 @@ def present_window(w: dict, now: datetime, last_reset: dict | None = None) -> di
         "remaining_percent": None if used is None else round(100 - used, 2),
         "resets_at": resets_at.isoformat() if resets_at else None,
         "renewed": renewed,
+        "next_reset_estimate": next_estimate.isoformat() if next_estimate else None,
         "tokens": tokens,                  # lokalny licznik pracy w narzędziu, nie saldo abonamentu
         "cached_tokens": cached,
         "last_reset": last_reset,
@@ -236,7 +253,7 @@ def present(row: dict, now: datetime | None = None, snapshots: list[dict] | None
         "age_seconds": age,
         "stale": age is None or age > STALE_AFTER,
         "extras": json.loads(extras) if isinstance(extras, str) else extras,
-        "windows": [present_window(w, now, last_resets.get(w.get("id"))) for w in _windows(row["windows"])],
+        "windows": [present_window(w, now, last_resets.get(w.get("id")), observed) for w in _windows(row["windows"])],
     }
 
 

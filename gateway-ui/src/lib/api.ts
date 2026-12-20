@@ -144,6 +144,8 @@ export type SubscriptionWindow = {
   remaining_percent: number | null;
   resets_at: string | null;
   renewed: boolean;
+  /** Okna wielodniowe po minięciu resetu: kolejny termin wg stałego harmonogramu (szacunek). */
+  next_reset_estimate?: string | null;
   /** Lokalny licznik pracy w Claude Code / Codex — nie saldo abonamentu. */
   tokens: number | null;
   cached_tokens: number | null;

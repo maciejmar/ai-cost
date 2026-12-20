@@ -44,11 +44,14 @@ type Row = {
   window: SubscriptionWindow;
   start: number | null;
   reset: number | null;
+  /** reset wyliczony z harmonogramu okna (brak świeżego odczytu) */
+  estimate: boolean;
   agentFrom: number | null;
 };
 
 export function ResetTimeline({ subs }: { subs: Subscription[] }) {
-  const [range, setRange] = useState<(typeof RANGES)[number]>(RANGES[1]);
+  // null = automatycznie: najkrótszy zakres, w którym mieszczą się wszystkie resety
+  const [picked, setPicked] = useState<(typeof RANGES)[number] | null>(null);
   const [view, setView] = useState<"chart" | "table">("chart");
   const [now, setNow] = useState(() => Date.now());
   const [width, setWidth] = useState(900);
@@ -83,7 +86,9 @@ export function ResetTimeline({ subs }: { subs: Subscription[] }) {
     return subs.flatMap((s) => {
       const slot = ACCOUNT_SLOT[s.key] ?? spare++;
       return s.windows.map((w) => {
-        const reset = w.state === "active" && w.resets_at ? new Date(w.resets_at).getTime() : null;
+        const estimate = w.state === "reset_predicted" && !!w.next_reset_estimate;
+        const iso = w.state === "active" ? w.resets_at : estimate ? w.next_reset_estimate : null;
+        const reset = iso ? new Date(iso).getTime() : null;
         const short = (w.window_seconds ?? 0) > 0 && (w.window_seconds ?? 0) <= 6 * 3600;
         return {
           key: `${s.key}:${w.id}`,
@@ -91,13 +96,16 @@ export function ResetTimeline({ subs }: { subs: Subscription[] }) {
           color: `var(--series-${Math.min(slot, 8)})`,
           window: w,
           reset,
+          estimate,
           start: reset && w.window_seconds ? reset - w.window_seconds * 1000 : null,
-          agentFrom: reset && short && (w.remaining_percent ?? 0) >= rule.minRemaining ? reset - rule.lead * 60000 : null,
+          agentFrom: reset && !estimate && short && (w.remaining_percent ?? 0) >= rule.minRemaining ? reset - rule.lead * 60000 : null,
         };
       });
     });
   }, [subs, rule]);
 
+  const lastReset = Math.max(0, ...rows.map((r) => (r.reset && r.reset > now ? r.reset - now : 0)));
+  const range = picked ?? RANGES.find((g) => g.hours * HOUR >= lastReset * 1.08) ?? RANGES[RANGES.length - 1];
   const t0 = now - range.hours * HOUR * 0.06;
   const t1 = now + range.hours * HOUR;
   const plotW = width - GUTTER - PAD_R;
@@ -141,14 +149,14 @@ export function ResetTimeline({ subs }: { subs: Subscription[] }) {
             </CardTitle>
             <CardDescription>
               {nextReset
-                ? <>Najbliższy reset: <b className="text-foreground">{nextReset.account} · {nextReset.window.label}</b> o {timeFmt.format(nextReset.reset!)} (za {left(nextReset.reset! - now)}), wolne {Math.round(nextReset.window.remaining_percent ?? 0)}% puli.</>
-                : "Brak aktywnych okien z terminem resetu."}
+                ? <>Najbliższy reset: <b className="text-foreground">{nextReset.account} · {nextReset.window.label}</b> {nextReset.estimate ? "ok." : ""} {resetLabel(nextReset.reset!, now)} (za {left(nextReset.reset! - now)}), {nextReset.estimate ? "termin z harmonogramu okna" : `wolne ${Math.round(nextReset.window.remaining_percent ?? 0)}% puli`}.</>
+                : "Żadne okno nie odlicza teraz czasu — okna 5-godzinne ruszają przy pierwszym użyciu, a od tej chwili ich reset pojawi się na osi."}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
             <div className="flex rounded-md border border-border p-0.5" role="radiogroup" aria-label="Zakres czasu">
               {RANGES.map((r) => (
-                <button key={r.hours} role="radio" aria-checked={range.hours === r.hours} onClick={() => setRange(r)}
+                <button key={r.hours} role="radio" aria-checked={range.hours === r.hours} onClick={() => setPicked(r)}
                   className={cn("rounded px-2.5 py-1 text-xs", range.hours === r.hours ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground")}>
                   {r.label}
                 </button>
@@ -264,12 +272,12 @@ function TimelineRow({ r, y, x, t0, t1, now, highlight }: {
       </g>
 
       {r.reset != null && r.reset <= t1 && (
-        <ResetMarker x={x(r.reset)} cy={cy} color={r.color} label={`reset ${resetLabel(r.reset, now)}`} sub={r.reset > now ? `za ${left(r.reset - now)}` : "teraz"} right={x(r.reset) > x(t1) - 130} />
+        <ResetMarker x={x(r.reset)} cy={cy} color={r.color} hollow={r.estimate} label={`${r.estimate ? "≈ reset" : "reset"} ${resetLabel(r.reset, now)}`} sub={r.reset > now ? `za ${left(r.reset - now)}` : "teraz"} right={x(r.reset) > x(t1) - 130} />
       )}
       {r.reset != null && r.reset > t1 && (
         <g>
           <text x={x(t1) - 4} y={cy - 2} textAnchor="end" fontSize={11} fontWeight={600} fill="rgb(var(--foreground))" className="tabular-nums">
-            reset {dayFmt.format(r.reset)} {timeFmt.format(r.reset)} →
+            {r.estimate ? "≈ reset" : "reset"} {dayFmt.format(r.reset)} {timeFmt.format(r.reset)} →
           </text>
           <text x={x(t1) - 4} y={cy + 12} textAnchor="end" fontSize={10} fill="var(--viz-axis)">za {left(r.reset - now)} · poza zakresem</text>
         </g>
@@ -277,23 +285,30 @@ function TimelineRow({ r, y, x, t0, t1, now, highlight }: {
       {r.reset == null && (
         <text x={x(now) + 10} y={cy + 4} fontSize={11} fontWeight={500} fill="rgb(var(--foreground))" opacity={0.75}>
           {w.state === "reset_predicted" ? "zresetowane — pełna pula do wykorzystania"
-            : w.state === "idle" ? "nieużywane — okno ruszy przy pierwszym użyciu" : "brak odczytu"}
+            : w.state === "idle" ? "nie wystartowało — odliczanie ruszy przy pierwszym użyciu" : "brak odczytu"}
         </text>
       )}
     </g>
   );
 }
 
-function ResetMarker({ x, cy, color, label, sub, right }: {
-  x: number; cy: number; color: string; label: string; sub: string; right: boolean;
+function ResetMarker({ x, cy, color, label, sub, right, hollow }: {
+  x: number; cy: number; color: string; label: string; sub: string; right: boolean; hollow?: boolean;
 }) {
   const tx = right ? x - 13 : x + 13;
   const anchor = right ? "end" : "start";
   return (
     <g>
-      <line x1={x} x2={x} y1={cy - ROW_H / 2 + 4} y2={cy + ROW_H / 2 - 4} stroke={color} strokeWidth={2} strokeLinecap="round" />
-      <circle cx={x} cy={cy} r={8} fill={color} stroke="var(--viz-surface)" strokeWidth={2} />
-      <circle cx={x} cy={cy} r={2.5} fill="var(--viz-surface)" />
+      <line x1={x} x2={x} y1={cy - ROW_H / 2 + 4} y2={cy + ROW_H / 2 - 4} stroke={color} strokeWidth={2} strokeLinecap="round"
+        strokeDasharray={hollow ? "3 3" : undefined} />
+      {hollow ? (
+        <circle cx={x} cy={cy} r={7} fill="var(--viz-surface)" stroke={color} strokeWidth={2.5} />
+      ) : (
+        <>
+          <circle cx={x} cy={cy} r={8} fill={color} stroke="var(--viz-surface)" strokeWidth={2} />
+          <circle cx={x} cy={cy} r={2.5} fill="var(--viz-surface)" />
+        </>
+      )}
       <text x={tx} y={cy - 2} textAnchor={anchor} fontSize={11.5} fontWeight={700} fill="rgb(var(--foreground))" className="tabular-nums">{label}</text>
       <text x={tx} y={cy + 12} textAnchor={anchor} fontSize={10.5} fill="var(--viz-axis)" className="tabular-nums">{sub}</text>
     </g>
@@ -323,10 +338,11 @@ function UpcomingResets({ rows, now }: { rows: Row[]; now: number }) {
               <div className="truncate text-xs text-muted-foreground">{r.account} · <span className="text-foreground">{w.label}</span></div>
               <div className="text-sm font-semibold tabular-nums">
                 {r.reset
-                  ? <>reset {resetLabel(r.reset, now)} <span className="font-normal text-muted-foreground">· za {left(r.reset - now)}</span></>
-                  : <span className="font-normal text-muted-foreground">{w.state === "reset_predicted" ? "zresetowane — pełna pula" : w.state === "idle" ? "nieużywane — bez terminu" : "brak odczytu"}</span>}
+                  ? <>{r.estimate ? "≈ reset" : "reset"} {resetLabel(r.reset, now)} <span className="font-normal text-muted-foreground">· za {left(r.reset - now)}</span></>
+                  : <span className="font-normal text-muted-foreground">{w.state === "reset_predicted" ? "zresetowane — pełna pula" : w.state === "idle" ? "nie wystartowało — reset liczy się od 1. użycia" : "brak odczytu"}</span>}
               </div>
             </div>
+            {r.estimate && <span className="text-[10px] text-muted-foreground">szacunek</span>}
             {w.remaining_percent != null && w.state === "active" && (
               <div className="text-right">
                 <div className="text-sm font-semibold tabular-nums">{Math.round(w.remaining_percent)}%</div>
@@ -390,7 +406,7 @@ function Tip({ hover, t, now, width, height, rule }: {
           </div>
           {r.reset ? (
             <div className="mt-1 space-y-0.5">
-              <Line k="Reset" v={`${fullFmt.format(r.reset)}`} />
+              <Line k={r.estimate ? "Reset (szacunek)" : "Reset"} v={`${fullFmt.format(r.reset)}`} />
               <Line k="Do resetu" v={r.reset > now ? left(r.reset - now) : "teraz"} />
               <Line k="Wolne / zużyte" v={`${Math.round(w.remaining_percent ?? 0)}% / ${Math.round(w.used_percent ?? 0)}%`} />
               {r.agentFrom && <Line k="Start agenta" v={`od ${timeFmt.format(r.agentFrom)}`} />}
@@ -435,7 +451,7 @@ function ResetTable({ rows, now }: { rows: Row[]; now: number }) {
           <tr key={r.key}>
             <Td><span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: r.color }} />{r.account}</Td>
             <Td>{r.window.label}</Td>
-            <Td>{r.reset ? fullFmt.format(r.reset) : r.window.state === "idle" ? "nieużywane" : r.window.state === "reset_predicted" ? "zresetowane" : "—"}</Td>
+            <Td>{r.reset ? `${r.estimate ? "≈ " : ""}${fullFmt.format(r.reset)}` : r.window.state === "idle" ? "nieużywane" : r.window.state === "reset_predicted" ? "zresetowane" : "—"}</Td>
             <Td className="text-right tabular-nums">{r.reset && r.reset > now ? left(r.reset - now) : "—"}</Td>
             <Td className="text-right tabular-nums">{r.window.remaining_percent == null ? "—" : `${Math.round(r.window.remaining_percent)}%`}</Td>
             <Td>{r.agentFrom ? timeFmt.format(r.agentFrom) : "—"}</Td>

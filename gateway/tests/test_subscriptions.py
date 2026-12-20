@@ -203,6 +203,23 @@ def test_window_states():
     assert "estimated_remaining_tokens" not in active               # żadnych przeliczeń % → tokeny
 
 
+def test_zero_percent_window_that_already_runs_keeps_its_reset():
+    week = {**win("secondary", 0.0, T0 + timedelta(days=6, hours=11)), "window_seconds": 604800}
+    w = present_window(week, T0, observed=T0)
+    assert w["state"] == "active" and w["resets_at"] == (T0 + timedelta(days=6, hours=11)).isoformat()
+    fresh = present_window(win("primary", 0.0, T0 + timedelta(hours=5, seconds=30)), T0, observed=T0)
+    assert fresh["state"] == "idle" and fresh["resets_at"] is None
+
+
+def test_weekly_reset_predicted_gets_next_estimate():
+    week = {**win("seven_day", 5.0, T0 - timedelta(hours=29)), "window_seconds": 604800}
+    w = present_window(week, T0)
+    assert w["state"] == "reset_predicted"
+    assert w["next_reset_estimate"] == (T0 - timedelta(hours=29) + timedelta(days=7)).isoformat()
+    short = present_window(win("five_hour", 40.0, T0 - timedelta(hours=1)), T0)
+    assert short["next_reset_estimate"] is None
+
+
 def test_window_after_reset_time_is_predicted_not_confirmed():
     w = present_window({**win("primary", 82.0, T0 - timedelta(hours=1)), "tokens": 5000}, T0)
     assert w["state"] == "reset_predicted" and w["used_percent"] == 0 and w["tokens"] is None
