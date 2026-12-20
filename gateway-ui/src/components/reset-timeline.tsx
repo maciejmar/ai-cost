@@ -168,6 +168,7 @@ export function ResetTimeline({ subs }: { subs: Subscription[] }) {
           <ResetTable rows={rows} now={now} />
         ) : (
           <>
+            <UpcomingResets rows={rows} now={now} />
             <Legend accounts={accounts} night={nights.length > 0} rule={rule} />
             <div ref={box} className="relative w-full select-none">
               <svg width={width} height={height} role="img" aria-label="Oś czasu resetów limitów abonamentów"
@@ -263,15 +264,18 @@ function TimelineRow({ r, y, x, t0, t1, now, highlight }: {
       </g>
 
       {r.reset != null && r.reset <= t1 && (
-        <ResetMarker x={x(r.reset)} cy={cy} color={r.color} label={timeFmt.format(r.reset)} right={x(r.reset) > x(t1) - 70} />
+        <ResetMarker x={x(r.reset)} cy={cy} color={r.color} label={`reset ${resetLabel(r.reset, now)}`} sub={r.reset > now ? `za ${left(r.reset - now)}` : "teraz"} right={x(r.reset) > x(t1) - 130} />
       )}
       {r.reset != null && r.reset > t1 && (
-        <text x={x(t1) - 4} y={cy + 4} textAnchor="end" fontSize={11} fill="var(--viz-axis)">
-          reset {dayFmt.format(r.reset)} {timeFmt.format(r.reset)} →
-        </text>
+        <g>
+          <text x={x(t1) - 4} y={cy - 2} textAnchor="end" fontSize={11} fontWeight={600} fill="rgb(var(--foreground))" className="tabular-nums">
+            reset {dayFmt.format(r.reset)} {timeFmt.format(r.reset)} →
+          </text>
+          <text x={x(t1) - 4} y={cy + 12} textAnchor="end" fontSize={10} fill="var(--viz-axis)">za {left(r.reset - now)} · poza zakresem</text>
+        </g>
       )}
       {r.reset == null && (
-        <text x={x(now) + 10} y={cy + 4} fontSize={11} fill="var(--viz-axis)">
+        <text x={x(now) + 10} y={cy + 4} fontSize={11} fontWeight={500} fill="rgb(var(--foreground))" opacity={0.75}>
           {w.state === "reset_predicted" ? "zresetowane — pełna pula do wykorzystania"
             : w.state === "idle" ? "nieużywane — okno ruszy przy pierwszym użyciu" : "brak odczytu"}
         </text>
@@ -280,14 +284,59 @@ function TimelineRow({ r, y, x, t0, t1, now, highlight }: {
   );
 }
 
-function ResetMarker({ x, cy, color, label, right }: { x: number; cy: number; color: string; label: string; right: boolean }) {
+function ResetMarker({ x, cy, color, label, sub, right }: {
+  x: number; cy: number; color: string; label: string; sub: string; right: boolean;
+}) {
+  const tx = right ? x - 13 : x + 13;
+  const anchor = right ? "end" : "start";
   return (
     <g>
-      <circle cx={x} cy={cy} r={7} fill={color} stroke="var(--viz-surface)" strokeWidth={2} />
+      <line x1={x} x2={x} y1={cy - ROW_H / 2 + 4} y2={cy + ROW_H / 2 - 4} stroke={color} strokeWidth={2} strokeLinecap="round" />
+      <circle cx={x} cy={cy} r={8} fill={color} stroke="var(--viz-surface)" strokeWidth={2} />
       <circle cx={x} cy={cy} r={2.5} fill="var(--viz-surface)" />
-      <text x={right ? x - 12 : x + 12} y={cy + 4} textAnchor={right ? "end" : "start"} fontSize={11} fontWeight={600}
-        fill="rgb(var(--foreground))" className="tabular-nums">{label}</text>
+      <text x={tx} y={cy - 2} textAnchor={anchor} fontSize={11.5} fontWeight={700} fill="rgb(var(--foreground))" className="tabular-nums">{label}</text>
+      <text x={tx} y={cy + 12} textAnchor={anchor} fontSize={10.5} fill="var(--viz-axis)" className="tabular-nums">{sub}</text>
     </g>
+  );
+}
+
+// "16:23" dziś, "jutro 09:10", dalej "wt., 22.12 13:36"
+function resetLabel(t: number, now: number) {
+  const dayKey = (v: number) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(v);
+  if (dayKey(t) === dayKey(now)) return timeFmt.format(t);
+  if (dayKey(t) === dayKey(now + 24 * HOUR)) return `jutro ${timeFmt.format(t)}`;
+  return `${dayFmt.format(t)} ${timeFmt.format(t)}`;
+}
+
+// Zawsze widoczna lista: co się kończy i kiedy — od najbliższego resetu
+function UpcomingResets({ rows, now }: { rows: Row[]; now: number }) {
+  const sorted = [...rows].sort((a, b) => (a.reset ?? Infinity) - (b.reset ?? Infinity));
+  return (
+    <ol className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Kolejne resety">
+      {sorted.map((r) => {
+        const w = r.window;
+        const soon = r.reset != null && r.reset - now <= 2 * HOUR;
+        return (
+          <li key={r.key} className={cn("flex items-center gap-3 rounded-md border border-border px-3 py-2", soon && "border-foreground/30 bg-muted/40")}>
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: r.color }} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs text-muted-foreground">{r.account} · <span className="text-foreground">{w.label}</span></div>
+              <div className="text-sm font-semibold tabular-nums">
+                {r.reset
+                  ? <>reset {resetLabel(r.reset, now)} <span className="font-normal text-muted-foreground">· za {left(r.reset - now)}</span></>
+                  : <span className="font-normal text-muted-foreground">{w.state === "reset_predicted" ? "zresetowane — pełna pula" : w.state === "idle" ? "nieużywane — bez terminu" : "brak odczytu"}</span>}
+              </div>
+            </div>
+            {w.remaining_percent != null && w.state === "active" && (
+              <div className="text-right">
+                <div className="text-sm font-semibold tabular-nums">{Math.round(w.remaining_percent)}%</div>
+                <div className="text-[10px] text-muted-foreground">wolne</div>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
