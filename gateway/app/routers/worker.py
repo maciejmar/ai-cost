@@ -34,6 +34,12 @@ class FinishIn(BaseModel):
     spec_markdown: str | None = Field(default=None, max_length=60000)
 
 
+class RequestIn(BaseModel):
+    task_id:     UUID
+    when:        Literal["now", "next"]
+    account_key: str | None = Field(default=None, max_length=80)
+
+
 def _run_out(r) -> dict:
     d = {k: r[k] for k in ("task_key", "task_title", "idea_key", "account_key", "product", "host", "reason",
                            "status", "branch", "commits", "files", "summary")}
@@ -67,6 +73,57 @@ async def runs(user: dict = Depends(current_user)):
     last_seen = await db.pool().fetchval(
         "SELECT MAX(started_at) FROM gw_worker_runs WHERE user_id = $1", user["id"])
     return {"runs": [_run_out(r) for r in rows], "last_run_at": last_seen.isoformat() if last_seen else None}
+
+
+# ─── Zlecenia z dashboardu ────────────────────────────────────────────────
+
+@router.get("/requests")
+async def list_requests(user: dict = Depends(current_user)):
+    rows = await db.pool().fetch(
+        "SELECT task_id, account_key, run_when, created_at FROM gw_worker_requests WHERE user_id = $1", user["id"])
+    return [{"task_id": str(r["task_id"]), "account_key": r["account_key"], "when": r["run_when"],
+             "created_at": r["created_at"].isoformat()} for r in rows]
+
+
+@router.post("/requests")
+async def add_request(body: RequestIn, user: dict = Depends(current_user)):
+    task = await db.pool().fetchrow(
+        "SELECT * FROM gw_work_tasks WHERE id = $1 AND user_id = $2", body.task_id, user["id"])
+    if not task:
+        raise HTTPException(404, "Nie ma takiego zadania")
+    if task["status"] != "queued":
+        raise HTTPException(409, "Agent bierze tylko zadania ze statusem „w kolejce”")
+    accepted = {r["idea_key"] for r in await db.pool().fetch(
+        "SELECT idea_key FROM gw_app_specs WHERE user_id = $1 AND status = 'accepted'", user["id"])}
+    products = ["claude", "chatgpt"]
+    if body.account_key:
+        product = await db.pool().fetchval(
+            "SELECT product FROM gw_subscription_usage WHERE user_id = $1 AND account_key = $2",
+            user["id"], body.account_key)
+        if product not in worker.TOOL:
+            raise HTTPException(404, "Nie ma takiego konta z odczytem z kolektora")
+        products = [product]
+    if not any(worker.manual_ok(dict(task), p, accepted) for p in products):
+        if task["kind"] in worker.BUILD_KINDS and worker.idea_of(dict(task)) not in accepted:
+            raise HTTPException(409, "Budowę agent robi tylko według zaakceptowanej specyfikacji — zaakceptuj ją w App design")
+        if task["kind"] not in worker.SPEC_KINDS | worker.BUILD_KINDS:
+            raise HTTPException(409, "Tego rodzaju zadań (np. wdrożenie) agent nie robi")
+        raise HTTPException(409, "Zadanie jest przypisane do innego narzędzia niż wybrane konto")
+    await db.pool().execute(
+        """INSERT INTO gw_worker_requests (task_id, user_id, account_key, run_when) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (task_id) DO UPDATE SET account_key = EXCLUDED.account_key, run_when = EXCLUDED.run_when,
+               created_at = NOW()""",
+        body.task_id, user["id"], body.account_key, body.when,
+    )
+    settings = await worker.get_settings_row(user["id"])
+    return {"ok": True, "agent_off": settings["mode"] == "off"}
+
+
+@router.delete("/requests/{task_id}")
+async def cancel_request(task_id: UUID, user: dict = Depends(current_user)):
+    await db.pool().execute(
+        "DELETE FROM gw_worker_requests WHERE task_id = $1 AND user_id = $2", task_id, user["id"])
+    return {"ok": True}
 
 
 # ─── Protokół wykonawcy (klucz agx_ jak kolektor) ─────────────────────────

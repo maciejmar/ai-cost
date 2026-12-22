@@ -330,3 +330,16 @@ CREATE TABLE IF NOT EXISTS gw_worker_runs (
     finished_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS gw_worker_runs_recent ON gw_worker_runs (user_id, started_at DESC);
+
+-- Zlecenia z dashboardu: konkretne zadanie dla agenta — „teraz” (najbliższe sprawdzenie, do 5 min)
+-- albo „next” (pierwsza kończąca się pula / noc). account_key NULL = dowolne pasujące konto.
+-- Rollback: DROP TABLE gw_worker_requests; przywróć CHECK reason IN ('window', 'night').
+ALTER TABLE gw_worker_runs DROP CONSTRAINT IF EXISTS gw_worker_runs_reason_check;
+ALTER TABLE gw_worker_runs ADD CONSTRAINT gw_worker_runs_reason_check CHECK (reason IN ('window', 'night', 'manual'));
+CREATE TABLE IF NOT EXISTS gw_worker_requests (
+    task_id     UUID PRIMARY KEY REFERENCES gw_work_tasks(id) ON DELETE CASCADE,
+    user_id     UUID NOT NULL REFERENCES gw_users(id) ON DELETE CASCADE,
+    account_key TEXT,
+    run_when    TEXT NOT NULL CHECK (run_when IN ('now', 'next')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

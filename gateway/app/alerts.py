@@ -197,6 +197,8 @@ def build_message(alert: dict, tasks: list[dict], public_url: str) -> str:
                 lines.append(f"    {e(t['url'])}")
     else:
         lines.append("💡 Kolejka zadań jest pusta — dodaj zadania w AIGateway-X, a będę je tu proponował.")
+    if any(t.get("id") for t in tasks):
+        lines += ["", "🤖 Chcesz, żeby agent zrobił jedno z nich teraz? Wybierz „Zleć agentowi” przy zadaniu:"]
     lines += ["", f"🔗 {e(public_url.rstrip('/'))}/alerts"]
     return "\n".join(lines)
 

@@ -339,6 +339,7 @@ export type ImportResult = {
 // ─── Lokalny agent (Claude Code / Codex na komputerze) ────────────────────
 export type WorkerMode = "off" | "start" | "full";
 export type WorkerSettings = { mode: WorkerMode; night_enabled: boolean; night_from: number; night_to: number };
+export type WorkerRequest = { task_id: string; account_key: string | null; when: "now" | "next"; created_at: string };
 export type WorkerRunStatus = "running" | "done" | "continue" | "blocked" | "failed" | "aborted";
 export type WorkerRun = {
   id: string;
@@ -348,7 +349,7 @@ export type WorkerRun = {
   account_key: string;
   product: string;
   host: string | null;
-  reason: "window" | "night";
+  reason: "window" | "night" | "manual";
   status: WorkerRunStatus;
   branch: string | null;
   commits: number;

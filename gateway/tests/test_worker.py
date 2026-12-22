@@ -68,3 +68,26 @@ def test_run_message():
                               "branch": "agx/APP-28", "commits": 2, "files": 7, "summary": "Zrobiłem parser."},
                              "https://ai-cost.webaby.io")
     assert "do kontynuacji" in msg and "&lt;wyceny&gt;" in msg and "/app-design/APP-28" in msg
+
+
+def test_manual_request_skips_mode_and_size_but_not_safety():
+    accepted = {"APP-28"}
+    assert worker.manual_ok(task(kind="build", effort="L"), "claude", accepted)        # duże też, gdy zlecone
+    assert not worker.manual_ok(task(kind="build", project="APP-99 · X"), "claude", accepted)  # bez specyfikacji
+    assert not worker.manual_ok(task(kind="deploy"), "claude", accepted)              # wdrożeń nigdy
+    assert not worker.manual_ok(task(fit="chatgpt"), "claude", accepted)              # inne narzędzie
+
+
+def test_requested_task_matches_account_and_when():
+    acc = account(200, 60)
+    tasks = [task(id_="a"), task(id_="b")]
+    reqs = [{"task_id": "b", "account_key": None, "run_when": "now"},
+            {"task_id": "a", "account_key": "chatgpt-plus", "run_when": "now"}]
+    assert worker.requested(tasks, reqs, acc, "now", set())["id"] == "b"
+    assert worker.requested(tasks, reqs, acc, "next", set()) is None
+    assert worker.requested(tasks, reqs[1:], acc, "now", set()) is None              # zlecone innemu kontu
+
+
+def test_manual_run_needs_some_quota_left():
+    assert worker.has_room(account(200, 60))
+    assert not worker.has_room(account(200, 1))

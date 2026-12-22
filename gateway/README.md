@@ -147,6 +147,10 @@ znacznik „AI”, rozmiar MVP, serwer docelowy i zadania. Do wyboru są 3 palet
   - okno 5 h kończy się z niewykorzystaną pulą — te same progi co alerty (domyślnie 60 min przed resetem, ≥40%);
   - albo trwają godziny nocne (domyślnie 1:00–7:00, nie startuje, gdy jakieś okno ma <10%).
 - **Ustawienia:** dashboard → Alerty → Agent lokalny (`off` / `start` / `full`, godziny nocne).
+- **Zlecenie konkretnego zadania:** Alerty → Kolejka zadań → „Zleć agentowi”. „Teraz na koncie X” — start przy
+  najbliższym cyklu wykonawcy (do 5 min, sesja do 60 min, gdy konto ma choć 3% puli); „Przed najbliższym resetem” —
+  zadanie ma pierwszeństwo w pierwszym kończącym się oknie albo w nocy. Zlecenie pomija tryb i wielkość zadania,
+  ale nie zasady bezpieczeństwa (bez wdrożeń, budowa tylko z zaakceptowaną specyfikacją). Tabela `gw_worker_requests`.
 - **Przebieg sesji:**
   1. Bramka rezerwuje zadanie (`POST /api/worker/claim`; status „w toku”, także w arkuszu).
   2. Wykonawca uruchamia oficjalne CLI:

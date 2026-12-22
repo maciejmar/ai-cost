@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Moon, Timer } from "lucide-react";
+import { Bot, Moon, Play, Timer } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -135,7 +135,8 @@ export function WorkerCard() {
                   </Td>
                   <Td className="whitespace-nowrap">{TOOL[r.product] ?? r.product}<div className="text-xs text-muted-foreground">{r.account_key}</div></Td>
                   <Td className="whitespace-nowrap">
-                    {r.reason === "night" ? <span className="inline-flex items-center gap-1"><Moon className="h-3.5 w-3.5" /> noc</span>
+                    {r.reason === "manual" ? <span className="inline-flex items-center gap-1"><Play className="h-3.5 w-3.5" /> zlecone</span>
+                      : r.reason === "night" ? <span className="inline-flex items-center gap-1"><Moon className="h-3.5 w-3.5" /> noc</span>
                       : <span className="inline-flex items-center gap-1"><Timer className="h-3.5 w-3.5" /> koniec okna</span>}
                   </Td>
                   <Td><Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge></Td>

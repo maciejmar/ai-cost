@@ -8,12 +8,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Table, Td, Th } from "@/components/ui/table";
+import { AgentRun } from "@/components/agent-run";
 import { WorkerCard } from "@/components/worker-card";
 import {
   api,
   type AlertRule,
   type NotifySettings,
   type SentAlert,
+  type Subscription,
+  type WorkerRequest,
   type TaskEffort,
   type TaskFit,
   type TaskKind,
@@ -339,6 +342,18 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
   const [form, setForm] = useState(EMPTY_TASK);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<Subscription[]>([]);
+  const [requests, setRequests] = useState<WorkerRequest[]>([]);
+
+  const loadAgent = useCallback(() => {
+    api<WorkerRequest[]>("/api/worker/requests").then(setRequests).catch(() => {});
+  }, []);
+  useEffect(() => {
+    api<Subscription[]>("/api/subscriptions").then(setAccounts).catch(() => {});
+    loadAgent();
+    const id = setInterval(() => { loadAgent(); onChange(); }, 60_000);   // zlecenie znika, gdy agent je weźmie
+    return () => clearInterval(id);
+  }, [loadAgent, onChange]);
 
   async function add() {
     setError(null);
@@ -369,7 +384,7 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
             <ListTodo className="h-4 w-4" /> Kolejka zadań <Badge tone="primary">{queued} w kolejce</Badge>
           </CardTitle>
           <CardDescription>
-            Z tej listy alert dobiera do 3 zadań: pasujących do narzędzia (Claude Code / Codex) i do czasu do resetu — przy krótkim czasie małe zadania (S).
+            Z tej listy alert dobiera do 3 zadań, a agent bierze pierwsze pasujące, gdy kończy się okno. „Zleć agentowi” wskazuje konkretne zadanie — teraz na wybranym koncie albo przed najbliższym resetem.
           </CardDescription>
         </div>
         <Button size="sm" variant="outline" onClick={() => setOpen(!open)}>
@@ -434,6 +449,7 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
                 <Th>Narzędzie</Th>
                 <Th className="text-right">Priorytet</Th>
                 <Th>Status</Th>
+                <Th>Agent</Th>
                 <Th />
               </tr>
             </thead>
@@ -452,6 +468,10 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
                     <Select className="h-8 w-36" value={t.status} onChange={(e) => patch(t.id, { status: e.target.value as TaskStatus })}>
                       {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </Select>
+                  </Td>
+                  <Td>
+                    <AgentRun task={t} accounts={accounts} request={requests.find((r) => r.task_id === t.id)}
+                      onChange={() => { loadAgent(); onChange(); }} />
                   </Td>
                   <Td>
                     <Button variant="ghost" size="icon" aria-label="Usuń zadanie" onClick={() => remove(t.id)}>

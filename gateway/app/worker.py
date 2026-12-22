@@ -23,6 +23,8 @@ SPEC_KINDS = {"spec", "research"}
 BUILD_KINDS = {"build", "test", "review"}         # „deploy” nigdy — wdrożenia robi człowiek
 RUN_CAP = timedelta(minutes=90)                    # najdłuższa pojedyncza sesja w nocy
 NIGHT_MIN_REMAINING = 10.0                         # w nocy nie zaczynaj, gdy którekolwiek okno jest prawie puste
+MANUAL_RUN = timedelta(minutes=60)                 # sesja zlecona „teraz” z dashboardu
+MANUAL_MIN_REMAINING = 3.0                         # „teraz” nie startuje na wyczerpanej puli
 STALE_GRACE = timedelta(minutes=30)                # sesja bez raportu tyle po terminie = przerwana
 TOOL = {"claude": "Claude Code", "chatgpt": "Codex"}
 RESULT_STATUS = {"done": "done", "continue": "queued", "blocked": "blocked", "failed": "queued"}
@@ -77,6 +79,30 @@ def eligible(task: dict, product: str, mode: str, accepted: set[str]) -> bool:
     if kind not in BUILD_KINDS or idea_of(task) not in accepted:
         return False                    # budowa tylko według zaakceptowanej specyfikacji
     return mode == "full" or (mode == "start" and task.get("effort") == "S")
+
+
+def manual_ok(task: dict, product: str, accepted: set[str]) -> bool:
+    """Zlecenie ręczne pomija tryb i wielkość, ale nie zasady bezpieczeństwa: bez wdrożeń,
+    budowa tylko według zaakceptowanej specyfikacji, narzędzie musi pasować."""
+    if task.get("status") != "queued" or task.get("fit") not in (product, "any"):
+        return False
+    kind = task.get("kind")
+    return kind in SPEC_KINDS or (kind in BUILD_KINDS and idea_of(task) in accepted)
+
+
+def has_room(account: dict) -> bool:
+    return all(w.get("state") != "active" or w.get("remaining_percent") is None
+               or w["remaining_percent"] >= MANUAL_MIN_REMAINING for w in account.get("windows") or [])
+
+
+def requested(tasks: list[dict], requests: list[dict], account: dict, when: str, accepted: set[str]) -> dict | None:
+    by_id = {t["id"]: t for t in tasks}
+    for r in requests:                              # najstarsze zlecenie pierwsze
+        t = by_id.get(r["task_id"])
+        if r["run_when"] == when and t and r["account_key"] in (None, account["key"]) \
+                and manual_ok(t, account["product"], accepted):
+            return t
+    return None
 
 
 def choose(tasks: list[dict], product: str, mode: str, accepted: set[str], minutes_left: float) -> dict | None:
@@ -134,17 +160,26 @@ async def claim(user_id, accounts: list[str], host: str, now: datetime | None = 
     tasks = [dict(r) for r in await db.pool().fetch(
         "SELECT * FROM gw_work_tasks WHERE user_id = $1 AND status = 'queued' ORDER BY priority DESC, created_at",
         user_id)]
+    requests = [dict(r) for r in await db.pool().fetch(
+        "SELECT * FROM gw_worker_requests WHERE user_id = $1 ORDER BY created_at", user_id)]
     out = []
     for row in usage:
         account = present(dict(row), now)
         if account["key"] in busy or account["product"] not in TOOL:
             continue
-        opp = opportunity(account, rules, settings, now)
-        if not opp:
-            continue
-        # W nocy sesje się powtarzają (notatki w repo), więc można zaczynać też zadania M
-        budget = opp["minutes_left"] if opp["reason"] == "window" else 600
-        task = choose(tasks, account["product"], settings["mode"], accepted, budget)
+        task = requested(tasks, requests, account, "now", accepted) if has_room(account) else None
+        if task:
+            deadline = now + MANUAL_RUN
+            opp = {"reason": "manual", "deadline": deadline, "minutes_left": MANUAL_RUN.total_seconds() / 60,
+                   "remaining_percent": None}
+        else:
+            opp = opportunity(account, rules, settings, now)
+            if not opp:
+                continue
+            # W nocy sesje się powtarzają (notatki w repo), więc można zaczynać też zadania M
+            budget = opp["minutes_left"] if opp["reason"] == "window" else 600
+            task = requested(tasks, requests, account, "next", accepted) \
+                or choose(tasks, account["product"], settings["mode"], accepted, budget)
         if not task:
             continue
         locked = await db.pool().fetchrow(
@@ -153,6 +188,8 @@ async def claim(user_id, accounts: list[str], host: str, now: datetime | None = 
         if not locked:
             continue
         tasks = [t for t in tasks if t["id"] != task["id"]]
+        requests = [r for r in requests if r["task_id"] != task["id"]]
+        await db.pool().execute("DELETE FROM gw_worker_requests WHERE task_id = $1", task["id"])
         idea_key = idea_of(task)
         run_id = await db.pool().fetchval(
             """INSERT INTO gw_worker_runs (user_id, task_id, task_key, task_title, idea_key, account_key, product,
