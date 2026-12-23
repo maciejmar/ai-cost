@@ -108,7 +108,15 @@ export function SubscriptionCard({
             )}
           </p>
         )}
-        {hasReading && stale && (
+        {s.source === "claude-code-statusline" && (
+          <p className={stale ? "text-xs text-warning" : "text-xs text-muted-foreground"}>
+            Anthropic podaje limity tylko Claude Code uruchomionemu w terminalu (polecenie <code>claude</code>) — odczyt
+            odświeża się przy każdej wiadomości tam wysłanej. Rozszerzenie VS Code i claude.ai zużywają tę samą pulę, ale
+            nie przekazują stanu, więc przy pracy tylko w nich odczyt się starzeje. Aby odświeżyć: wyślij cokolwiek w{" "}
+            <code>claude</code> w terminalu albo wpisz stan ręcznie (ołówek) z claude.ai → Ustawienia → Użycie.
+          </p>
+        )}
+        {hasReading && stale && s.source !== "claude-code-statusline" && (
           <p className="text-xs text-warning">
             {s.source === "manual"
               ? "Wpis ręczny sprzed ponad 30 min — zużycie od tego czasu nie jest widoczne."

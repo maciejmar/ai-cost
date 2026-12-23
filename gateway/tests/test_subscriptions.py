@@ -133,6 +133,15 @@ def test_claude_statusline_cache_and_transcript_tokens(tmp_path, monkeypatch):
     assert week["tokens"] == 3 * 500
 
 
+def test_claude_reading_without_five_hour_keeps_it_as_unknown(tmp_path):
+    (tmp_path / c.STATUSLINE_CACHE).write_text(json.dumps(
+        {"observed_at": NOW - 60, "rate_limits": {"seven_day": {"used_percentage": 4, "resets_at": NOW + 86400}}}))
+    snap = c.collect_claude({"key": "claude", "type": "claude", "home": str(tmp_path)}, now=NOW)
+    five, week = snap["windows"]
+    assert (five["id"], five["used_percent"]) == ("five_hour", None)
+    assert (week["id"], week["used_percent"]) == ("seven_day", 4)
+
+
 def test_claude_without_statusline_points_to_terminal_or_manual_entry(tmp_path):
     snap = c.collect_claude({"key": "claude", "type": "claude", "home": str(tmp_path)}, now=NOW)
     assert "ręcznie" in snap["error"] and snap["source"] == "none"

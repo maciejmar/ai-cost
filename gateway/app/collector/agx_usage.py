@@ -46,6 +46,7 @@ from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".agx-usage" / "config.json"
 STATUSLINE_CACHE = "agx-usage-statusline.json"
+ORDER = {"five_hour": 0, "seven_day": 1, "seven_day_opus": 2, "seven_day_sonnet": 3}
 OUTBOX_MAX = 500               # ~1,7 doby raportów co 5 min
 APP_SERVER_TIMEOUT = 30
 
@@ -244,9 +245,12 @@ def collect_claude(account: dict, now: float | None = None) -> dict:
                          "albo wpisz stan ręcznie w dashboardzie")
     except Exception as e:  # noqa: BLE001 — błąd jednego konta nie blokuje pozostałych
         snap["error"] = f"{type(e).__name__}: {e}"[:300]
-    if not snap["windows"]:
-        # Bez procentów i tak liczymy tokeny w oknach kroczących
-        snap["windows"] = [window("five_hour", "5 godzin", 18000, None, None), window("seven_day", "tydzień", 604800, None, None)]
+    # Claude Code nie zawsze podaje oba okna — brakujące pokazujemy jako „brak odczytu”, a nie znikające okno.
+    # Bez procentów i tak liczymy tokeny w oknach kroczących.
+    have = {w["id"] for w in snap["windows"]}
+    base = [window(wid, WINDOW_LABELS[wid], secs, None, None)
+            for wid, secs in (("five_hour", 18000), ("seven_day", 604800)) if wid not in have]
+    snap["windows"] = sorted(base + snap["windows"], key=lambda w: ORDER.get(w["id"], 9))
     claude_tokens(home, snap["windows"], now)
     return snap
 
