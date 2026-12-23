@@ -151,7 +151,7 @@ function WindowView({ w, tool }: { w: SubscriptionWindow; tool: string }) {
         resetAt={w.state === "active" ? w.resets_at : null}
         unit="%"
         caption={known ? `zostało ${Math.round(w.remaining_percent!)}%` : undefined}
-        emptyHint="nieznane — brak odczytu"
+        emptyHint={w.tokens ? "% nieznany — narzędzie nie podało tego okna" : "nieznane — brak odczytu"}
         hideReset={w.state !== "active"}
       />
       {w.state === "active" && w.resets_at && (
@@ -169,6 +169,12 @@ function WindowView({ w, tool }: { w: SubscriptionWindow; tool: string }) {
         <span className="text-muted-foreground">
           potwierdzony reset {clock(w.last_reset.at)} · po nim dostępne{" "}
           <span className="tabular font-medium text-foreground">{Math.round(w.last_reset.remaining_after_percent)}%</span>
+        </span>
+      )}
+      {w.tokens != null && w.state === "unknown" && w.tokens > 0 && (
+        <span className="text-muted-foreground" title="Tokeny z lokalnych sesji na tym komputerze (terminal i VS Code) w oknie kroczącym. Nie przeliczamy ich na procent puli — Anthropic nie podaje jej wielkości.">
+          w ostatnich {w.label}: <span className="tabular font-medium text-foreground">{compact(w.tokens)}</span> tok. lokalnie
+          {w.cached_tokens ? ` (+${compact(w.cached_tokens)} z cache)` : ""}
         </span>
       )}
       {w.tokens != null && w.state === "active" && (
