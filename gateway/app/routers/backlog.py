@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from .. import ai_assist, backlog, db, gsheets
+from .. import ai_assist, backlog, db, gsheets, worker
 from ..deps import current_user
 from ..security import encrypt_secret
 
@@ -260,6 +260,50 @@ async def generate_spec(idea_key: str, user: dict = Depends(current_user)):
         user["id"], idea_key, md, model,
     )
     return await _spec(user["id"], idea_key)
+
+
+class AgentStartIn(BaseModel):
+    when: Literal["now", "queue"] = "now"
+
+
+BUILD_TITLE = "Zbuduj aplikację według specyfikacji"
+
+
+@router.post("/ideas/{idea_key}/agent")
+async def start_agent(idea_key: str, body: AgentStartIn, user: dict = Depends(current_user)):
+    """Praca agenta nad aplikacją prosto z karty: zadanie budowy (tworzone, jeśli go nie ma) trafia
+    na początek kolejki, a przy „now” od razu idzie zlecenie na najmniej zużyte konto."""
+    idea = await _idea(user["id"], idea_key)
+    spec = await _spec(user["id"], idea_key)
+    if not spec or spec["status"] != "accepted":
+        raise HTTPException(409, "Agent buduje tylko według zaakceptowanej specyfikacji — najpierw ją zaakceptuj")
+    rows = [dict(r) for r in await db.pool().fetch(
+        """SELECT * FROM gw_work_tasks WHERE user_id = $1 AND split_part(project, ' · ', 1) = $2
+              AND kind = 'build' AND status IN ('queued', 'blocked', 'in_progress')
+            ORDER BY status = 'in_progress' DESC, pinned_at DESC NULLS LAST, priority DESC, created_at""",
+        user["id"], idea_key)]
+    if rows and rows[0]["status"] == "in_progress":
+        raise HTTPException(409, "Agent już pracuje nad tą aplikacją — zobacz zakładkę Agent")
+    created = not rows
+    if rows:
+        task_id = await db.pool().fetchval(
+            "UPDATE gw_work_tasks SET status = 'queued', pinned_at = NOW(), updated_at = NOW() WHERE id = $1 RETURNING id",
+            rows[0]["id"])
+    else:
+        task_id = await db.pool().fetchval(
+            """INSERT INTO gw_work_tasks (user_id, title, description, project, kind, effort, fit, priority, source,
+                                         pinned_at)
+               VALUES ($1, $2, $3, $4, 'build', 'L', 'any', 90, 'manual', NOW()) RETURNING id""",
+            user["id"], BUILD_TITLE, (idea.get("description") or "")[:4000],
+            f"{idea_key} · {idea['title']}"[:120])
+    if body.when == "now":
+        await db.pool().execute(
+            """INSERT INTO gw_worker_requests (task_id, user_id, account_key, run_when) VALUES ($1, $2, NULL, 'now')
+               ON CONFLICT (task_id) DO UPDATE SET account_key = NULL, run_when = 'now', created_at = NOW()""",
+            task_id, user["id"])
+    settings = await worker.get_settings_row(user["id"])
+    return {"task_id": str(task_id), "created": created, "when": body.when,
+            "agent_off": settings["mode"] == "off", "live": bool(settings["live"])}
 
 
 async def _assess(user_id, idea: dict) -> dict:

@@ -11,6 +11,9 @@ import {
   HardDrives,
   MagicWand,
   PencilSimple,
+  Play,
+  PushPin,
+  Robot,
   SealCheck,
   UploadSimple,
   UsersThree,
@@ -109,6 +112,16 @@ export default function IdeaPage() {
         : status === "rejected"
           ? "Zapisano uwagi — kliknij „Popraw z AI” albo wgraj własną wersję"
           : "Specyfikacja wróciła do szkicu";
+    });
+
+  const startAgent = (when: "now" | "queue") =>
+    run("agent", async () => {
+      const r = await api<{ created: boolean; agent_off: boolean; live: boolean }>(`${base}/agent`, { method: "POST", json: { when } });
+      const what = r.created ? "Dodano zadanie budowy i postawiono je na początku kolejki" : "Zadanie budowy jest teraz pierwsze w kolejce";
+      if (r.agent_off) return `${what}. Agent jest wyłączony — włącz go w Alerty → „Agent lokalny”.`;
+      if (when === "queue") return `${what} — agent weźmie je przy najbliższej okazji (koniec okna albo noc).`;
+      return `${what}. Agent ruszy na najmniej zużytym koncie w ciągu ~5 min — przebieg w zakładce Agent`
+        + (r.live ? "." : " (włącz tam „Podgląd i rozmowa”, żeby go oglądać).");
     });
 
   const onUpload = async (file: File) => {
@@ -267,6 +280,7 @@ export default function IdeaPage() {
                 <span className="whitespace-nowrap" style={{ color: "var(--ad-muted)" }}>Serwer docelowy:</span>
                 <span className="font-medium">{idea.target_server || "nie wskazano (ustaw w tabeli lub arkuszu)"}</span>
               </div>
+              <AgentPanel accepted={spec?.status === "accepted"} busy={busy} onStart={startAgent} />
               <div>
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--ad-muted)" }}>Zadania ({card.tasks.length})</p>
                 <TaskList tasks={card.tasks} onChanged={load} onError={setError} />
@@ -274,6 +288,40 @@ export default function IdeaPage() {
             </aside>
           </div>
         </>
+      )}
+    </div>
+  );
+}
+
+function AgentPanel({ accepted, busy, onStart }: { accepted: boolean; busy: string | null; onStart: (when: "now" | "queue") => void }) {
+  return (
+    <div className="ad-panel rounded-xl p-4">
+      <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--ad-accent)" }}>
+        <Robot weight="duotone" size={16} /> Praca agenta
+      </p>
+      {accepted ? (
+        <>
+          <p className="mb-3" style={{ color: "var(--ad-muted)" }}>
+            Agent zbuduje aplikację według zaakceptowanej specyfikacji (bez wdrożenia — to robisz Ty).
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button className="ad-btn ad-btn-primary" disabled={!!busy} onClick={() => onStart("now")}
+              title="Zadanie trafia na początek kolejki i od razu idzie na konto z najmniejszym zużyciem">
+              <Play weight="fill" size={14} /> {busy === "agent" ? "Zlecam…" : "Zacznij teraz"}
+            </button>
+            <button className="ad-btn" disabled={!!busy} onClick={() => onStart("queue")}
+              title="Pierwsze w kolejce — agent weźmie je przy najbliższym kończącym się oknie albo w nocy">
+              <PushPin weight="duotone" size={14} /> Na początek kolejki
+            </button>
+          </div>
+          <p className="mt-2 text-xs">
+            <Link href="/agent" className="underline">Podgląd pracy agenta i rozmowa →</Link>
+          </p>
+        </>
+      ) : (
+        <p style={{ color: "var(--ad-muted)" }}>
+          Najpierw zaakceptuj specyfikację po lewej — agent buduje tylko według zaakceptowanej specyfikacji.
+        </p>
       )}
     </div>
   );

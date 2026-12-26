@@ -422,3 +422,68 @@ async def test_assess_endpoint_writes_sheet_then_db_and_accepted_spec_blocks_gen
     assert r.status_code == 200 and r.json()["market_score"] == 58
     assert written[0][0] == "APP-07" and executed[0][4] == 58
     assert g.status_code == 409
+
+
+# ─── Start pracy agenta z karty aplikacji ─────────────────────────────────
+
+class AgentPool:
+    def __init__(self, spec_status="accepted", tasks=None):
+        self.spec_status, self.tasks, self.requests, self.inserted = spec_status, list(tasks or []), [], []
+
+    async def fetchrow(self, query, *args):
+        if "gw_app_ideas" in query:
+            return {"idea_key": args[1], "title": "Wyszukiwarka", "description": "Rozwiń artex-plus"}
+        if "gw_app_specs" in query:
+            return None if self.spec_status is None else {
+                "markdown": "# Spec", "status": self.spec_status, "source": "user", "model": None, "feedback": "",
+                "updated_at": __import__("datetime").datetime(2026, 12, 26)}
+        if "gw_worker_settings" in query:
+            return None
+        raise AssertionError(query)
+
+    async def fetch(self, query, *args):
+        return [t for t in self.tasks if t["project"].split(" · ")[0] == args[1]]
+
+    async def fetchval(self, query, *args):
+        if query.lstrip().startswith("UPDATE gw_work_tasks"):
+            self.tasks[0].update(status="queued", pinned=True)
+            return args[0]
+        self.inserted.append(args)
+        return "new-task"
+
+    async def execute(self, query, *args):
+        self.requests.append(args)
+        return "INSERT 0 1"
+
+
+async def agent_call(monkeypatch, pool, when="now"):
+    monkeypatch.setattr(db, "pool", lambda: pool)
+    app = FastAPI()
+    app.include_router(backlog_router.router)
+    app.dependency_overrides[current_user] = lambda: {"id": "user-1", "role": "admin"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        return await c.post("/api/backlog/ideas/APP-77/agent", json={"when": when})
+
+
+@pytest.mark.asyncio
+async def test_agent_start_creates_pinned_build_task_and_now_request(monkeypatch):
+    pool = AgentPool()
+    r = await agent_call(monkeypatch, pool)
+    assert r.status_code == 200 and r.json()["created"] and r.json()["task_id"] == "new-task"
+    assert pool.inserted[0][3] == "APP-77 · Wyszukiwarka"          # projekt → idea_of = APP-77
+    assert pool.requests == [("new-task", "user-1")]                 # zlecenie „teraz”, konto automatycznie
+
+
+@pytest.mark.asyncio
+async def test_agent_start_reuses_existing_task_and_queue_only(monkeypatch):
+    pool = AgentPool(tasks=[{"id": "t1", "project": "APP-77 · X", "status": "blocked"}])
+    r = await agent_call(monkeypatch, pool, when="queue")
+    assert r.status_code == 200 and not r.json()["created"] and r.json()["task_id"] == "t1"
+    assert pool.tasks[0]["status"] == "queued" and pool.tasks[0]["pinned"] and pool.requests == []
+
+
+@pytest.mark.asyncio
+async def test_agent_start_needs_accepted_spec_and_idle_agent(monkeypatch):
+    assert (await agent_call(monkeypatch, AgentPool(spec_status="draft"))).status_code == 409
+    busy = AgentPool(tasks=[{"id": "t1", "project": "APP-77 · X", "status": "in_progress"}])
+    assert (await agent_call(monkeypatch, busy)).status_code == 409
