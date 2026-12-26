@@ -120,29 +120,30 @@ body {
 
 .tabular { font-variant-numeric: tabular-nums; }
 
-/* ─── App design: 3 palety (nasycone ciemne tła + neonowe akcenty), kontrast sprawdzony WCAG ─── */
+/* ─── App design: 3 palety (ciemne, stonowane tła + szlachetne akcenty), kontrast sprawdzony WCAG ───
+   Retro Sunset — śliwkowy zmierzch, koral i róż; Obsidian Gold — czerń, mosiądz i szałwia; Nordic Fjord — granat, lód i mech */
 .app-design {
-  --ad-bg: #0a0918; --ad-surface: #13112b; --ad-raised: #1b1840; --ad-border: #2c2860;
-  --ad-text: #eeedff; --ad-muted: #a9a6d6; --ad-accent: #2ee6ff; --ad-accent-2: #ff3dd8;
-  --ad-good: #3dff9a; --ad-warn: #ffc23d; --ad-bad: #ff6b81;
-  --ad-glow: 46 230 255; --ad-glow-2: 255 61 216;
+  --ad-bg: #150a22; --ad-surface: #1f1033; --ad-raised: #2a1745; --ad-border: #472863;
+  --ad-text: #fff1e8; --ad-muted: #cfb3cc; --ad-accent: #ff8a5b; --ad-accent-2: #ff6b9a;
+  --ad-good: #7ee0a8; --ad-warn: #ffd166; --ad-bad: #ff7f7f;
+  --ad-glow: 255 138 91; --ad-glow-2: 255 107 154;
   color: var(--ad-text);
   background:
     radial-gradient(1200px 500px at 0% -10%, rgb(var(--ad-glow) / 0.10), transparent 60%),
     radial-gradient(900px 500px at 100% 0%, rgb(var(--ad-glow-2) / 0.08), transparent 60%),
     var(--ad-bg);
 }
-.app-design[data-palette="emerald"] {
-  --ad-bg: #03110d; --ad-surface: #071d17; --ad-raised: #0d2a22; --ad-border: #1a4538;
-  --ad-text: #e9fff7; --ad-muted: #93c2b2; --ad-accent: #c2ff3d; --ad-accent-2: #2ef2c4;
-  --ad-good: #3dff9a; --ad-warn: #ffc23d; --ad-bad: #ff6b81;
-  --ad-glow: 194 255 61; --ad-glow-2: 46 242 196;
+.app-design[data-palette="obsidian"] {
+  --ad-bg: #0c0b09; --ad-surface: #15130f; --ad-raised: #1f1c16; --ad-border: #3b3427;
+  --ad-text: #f3eee3; --ad-muted: #b5aa93; --ad-accent: #d8b36a; --ad-accent-2: #8fc1ad;
+  --ad-good: #8fd19e; --ad-warn: #e9c46a; --ad-bad: #e88a7d;
+  --ad-glow: 216 179 106; --ad-glow-2: 143 193 173;
 }
-.app-design[data-palette="ember"] {
-  --ad-bg: #14060f; --ad-surface: #22091b; --ad-raised: #2f0f26; --ad-border: #521c42;
-  --ad-text: #fff1f5; --ad-muted: #d0a3b8; --ad-accent: #ffb627; --ad-accent-2: #ff4f7b;
-  --ad-good: #3dff9a; --ad-warn: #ffd84d; --ad-bad: #ff6b81;
-  --ad-glow: 255 182 39; --ad-glow-2: 255 79 123;
+.app-design[data-palette="fjord"] {
+  --ad-bg: #07111c; --ad-surface: #0d1b2a; --ad-raised: #142639; --ad-border: #26425e;
+  --ad-text: #eaf2fa; --ad-muted: #a0b6cb; --ad-accent: #8fd0f2; --ad-accent-2: #b5d6a4;
+  --ad-good: #9be0b4; --ad-warn: #f2cc7a; --ad-bad: #f29a9a;
+  --ad-glow: 143 208 242; --ad-glow-2: 181 214 164;
 }
 .app-design .ad-panel {
   background: linear-gradient(180deg, color-mix(in srgb, var(--ad-raised) 70%, transparent), var(--ad-surface));

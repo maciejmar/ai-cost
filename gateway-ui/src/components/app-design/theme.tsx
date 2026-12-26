@@ -41,15 +41,15 @@ import { cn } from "@/lib/utils";
 
 // ─── Palety ───────────────────────────────────────────────────────────────
 export const PALETTES = [
-  { id: "neon", name: "Neon Noir", swatch: ["#13112b", "#2ee6ff", "#ff3dd8"] },
-  { id: "emerald", name: "Emerald Circuit", swatch: ["#071d17", "#c2ff3d", "#2ef2c4"] },
-  { id: "ember", name: "Ember Wine", swatch: ["#22091b", "#ffb627", "#ff4f7b"] },
+  { id: "sunset", name: "Retro Sunset", swatch: ["#2a1745", "#ff6b9a", "#ff8a5b", "#ffd166"] },
+  { id: "obsidian", name: "Obsidian Gold", swatch: ["#1f1c16", "#d8b36a", "#8fc1ad"] },
+  { id: "fjord", name: "Nordic Fjord", swatch: ["#142639", "#8fd0f2", "#b5d6a4"] },
 ] as const;
 export type PaletteId = (typeof PALETTES)[number]["id"];
 const PALETTE_KEY = "agx-app-design-palette";
 
 export function usePalette(): [PaletteId, (id: PaletteId) => void] {
-  const [palette, setPalette] = useState<PaletteId>("neon");
+  const [palette, setPalette] = useState<PaletteId>("sunset");
   useEffect(() => {
     const saved = localStorage.getItem(PALETTE_KEY) as PaletteId | null;
     if (saved && PALETTES.some((p) => p.id === saved)) setPalette(saved);
