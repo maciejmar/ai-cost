@@ -219,3 +219,15 @@ body {
 }
 .app-design .ad-prose td { padding: 0.55rem 0.75rem; border-top: 1px solid var(--ad-border); vertical-align: top; }
 .app-design .ad-prose tbody tr:hover td { background: color-mix(in srgb, var(--ad-raised) 60%, transparent); }
+
+/* Odpowiedzi agenta w podglądzie sesji (Markdown) */
+.agent-md > * + * { margin-top: 0.5rem; }
+.agent-md ul { list-style: disc; padding-left: 1.25rem; }
+.agent-md ol { list-style: decimal; padding-left: 1.25rem; }
+.agent-md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; background: rgb(var(--foreground) / 0.07); border-radius: 0.25rem; padding: 0 0.25rem; }
+.agent-md pre { overflow-x: auto; background: rgb(var(--foreground) / 0.06); border-radius: 0.375rem; padding: 0.5rem 0.75rem; }
+.agent-md pre code { background: none; padding: 0; }
+.agent-md a { text-decoration: underline; }
+.agent-md h1, .agent-md h2, .agent-md h3 { font-weight: 600; }
+.agent-md table { font-size: 0.85em; border-collapse: collapse; }
+.agent-md th, .agent-md td { border: 1px solid rgb(var(--foreground) / 0.15); padding: 0.15rem 0.4rem; }

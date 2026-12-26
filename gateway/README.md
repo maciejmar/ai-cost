@@ -151,6 +151,16 @@ znacznik „AI”, rozmiar MVP, serwer docelowy i zadania. Do wyboru są 3 palet
   najbliższym cyklu wykonawcy (do 5 min, sesja do 60 min, gdy konto ma choć 3% puli); „Przed najbliższym resetem” —
   zadanie ma pierwszeństwo w pierwszym kończącym się oknie albo w nocy. Zlecenie pomija tryb i wielkość zadania,
   ale nie zasady bezpieczeństwa (bez wdrożeń, budowa tylko z zaakceptowaną specyfikacją). Tabela `gw_worker_requests`.
+  „Automatycznie — najmniej zużyte” wybiera konto, którego najbardziej wykorzystane okno (5 h albo tydzień) ma
+  najniższy procent zużycia (`worker.used_percent`); procenty różnych planów nie są tokenami 1:1.
+- **Podgląd na żywo i rozmowa** (opcja „Podgląd i rozmowa”, domyślnie wyłączona): zakładka **Agent** pokazuje
+  przebieg sesji jak w terminalu — wypowiedzi agenta, polecenia, zmiany plików, skrócone wyniki — i pozwala pisać do
+  agenta (też z telefonu). Wykonawca uruchamia CLI w trybie strumienia zdarzeń (`claude -p --output-format stream-json`,
+  `codex exec --json`), co ~3 s dosyła zdarzenia (`POST /api/worker/runs/{id}/live`) i odbiera wiadomości. Po każdym
+  kroku czeka na odpowiedź (pytanie agenta `STATUS: QUESTION` — 30 min, po zakończonym kroku — 10 min) i wznawia tę
+  samą sesję (`claude --resume`, `codex exec resume`). „Przerwij i wyślij” przerywa bieżący krok; „Zakończ sesję”
+  kończy z commitem. Wiadomość przedłuża sesję o 30 min (najwyżej 4 h od startu). Tabele `gw_worker_events`,
+  `gw_worker_messages`, kasowane po 7 dniach; bez podglądu bramka dostaje tylko końcowe podsumowanie.
 - **Przebieg sesji:**
   1. Bramka rezerwuje zadanie (`POST /api/worker/claim`; status „w toku”, także w arkuszu).
   2. Wykonawca uruchamia oficjalne CLI:

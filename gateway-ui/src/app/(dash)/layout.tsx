@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BarChart3, BellRing, Boxes, Building2, CreditCard, Gauge, KeyRound, LogOut, Route, Sparkles, Tags, Users,
+  BarChart3, BellRing, Bot, Boxes, Building2, CreditCard, Gauge, KeyRound, LogOut, Route, Sparkles, Tags, Users,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -15,6 +15,7 @@ const NAV = [
   { href: "/", label: "Przegląd", icon: Gauge },
   { href: "/subscriptions", label: "Abonamenty", icon: CreditCard },
   { href: "/alerts", label: "Alerty", icon: BellRing },
+  { href: "/agent", label: "Agent", icon: Bot },
   { href: "/app-design", label: "App design", icon: Sparkles },
   { href: "/costs", label: "Koszty", icon: BarChart3 },
   { href: "/org-usage", label: "Zużycie API", icon: Building2 },
@@ -76,7 +77,7 @@ function Shell({ children }: { children: React.ReactNode }) {
               href={href}
               className={cn(
                 "flex items-center gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground",
-                pathname === href && "bg-muted font-medium text-foreground",
+                (pathname === href || (href !== "/" && pathname.startsWith(`${href}/`))) && "bg-muted font-medium text-foreground",
               )}
             >
               <Icon className="h-4 w-4" />

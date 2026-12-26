@@ -18,6 +18,7 @@ class SettingsIn(BaseModel):
     night_enabled: bool
     night_from:    int = Field(ge=0, le=23)
     night_to:      int = Field(ge=0, le=23)
+    live:          bool = False
 
 
 class ClaimIn(BaseModel):
@@ -34,6 +35,22 @@ class FinishIn(BaseModel):
     spec_markdown: str | None = Field(default=None, max_length=60000)
 
 
+class LiveEvent(BaseModel):
+    kind:  Literal["assistant", "tool", "tool_result", "status", "error"]
+    title: str = Field(default="", max_length=300)
+    body:  str = Field(default="", max_length=8000)
+
+
+class LiveIn(BaseModel):
+    events: list[LiveEvent] = Field(default_factory=list, max_length=300)
+    phase:  Literal["working", "waiting"] | None = None
+
+
+class MessageIn(BaseModel):
+    text:      str = Field(min_length=1, max_length=4000)
+    interrupt: bool = False
+
+
 class RequestIn(BaseModel):
     task_id:     UUID
     when:        Literal["now", "next"]
@@ -42,7 +59,7 @@ class RequestIn(BaseModel):
 
 def _run_out(r) -> dict:
     d = {k: r[k] for k in ("task_key", "task_title", "idea_key", "account_key", "product", "host", "reason",
-                           "status", "branch", "commits", "files", "summary")}
+                           "status", "branch", "commits", "files", "summary", "live", "phase")}
     d["id"] = str(r["id"])
     for k in ("started_at", "deadline", "finished_at"):
         d[k] = r[k].isoformat() if r[k] else None
@@ -57,11 +74,12 @@ async def get_settings(user: dict = Depends(current_user)):
 @router.put("/settings")
 async def put_settings(body: SettingsIn, user: dict = Depends(current_user)):
     await db.pool().execute(
-        """INSERT INTO gw_worker_settings (user_id, mode, night_enabled, night_from, night_to)
-           VALUES ($1, $2, $3, $4, $5)
+        """INSERT INTO gw_worker_settings (user_id, mode, night_enabled, night_from, night_to, live)
+           VALUES ($1, $2, $3, $4, $5, $6)
            ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, night_enabled = EXCLUDED.night_enabled,
-               night_from = EXCLUDED.night_from, night_to = EXCLUDED.night_to, updated_at = NOW()""",
-        user["id"], body.mode, body.night_enabled, body.night_from, body.night_to,
+               night_from = EXCLUDED.night_from, night_to = EXCLUDED.night_to, live = EXCLUDED.live,
+               updated_at = NOW()""",
+        user["id"], body.mode, body.night_enabled, body.night_from, body.night_to, body.live,
     )
     return await worker.get_settings_row(user["id"])
 
@@ -73,6 +91,49 @@ async def runs(user: dict = Depends(current_user)):
     last_seen = await db.pool().fetchval(
         "SELECT MAX(started_at) FROM gw_worker_runs WHERE user_id = $1", user["id"])
     return {"runs": [_run_out(r) for r in rows], "last_run_at": last_seen.isoformat() if last_seen else None}
+
+
+@router.get("/runs/{run_id}")
+async def run_detail(run_id: UUID, after: int = 0, user: dict = Depends(current_user)):
+    """Sesja z przebiegiem (od zdarzenia `after`) i wiadomościami, które jeszcze nie dotarły do agenta."""
+    run = await db.pool().fetchrow("SELECT * FROM gw_worker_runs WHERE id = $1 AND user_id = $2", run_id, user["id"])
+    if not run:
+        raise HTTPException(404, "Nie ma takiej sesji")
+    events = await db.pool().fetch(
+        "SELECT id, kind, title, body, created_at FROM gw_worker_events WHERE run_id = $1 AND id > $2 ORDER BY id LIMIT 500",
+        run_id, after)
+    pending = await db.pool().fetch(
+        "SELECT id, text, interrupt, created_at FROM gw_worker_messages WHERE run_id = $1 AND delivered_at IS NULL "
+        "ORDER BY id", run_id)
+    return {
+        "run": {**_run_out(run), "stop_requested": run["stop_requested"]},
+        "events": [{"id": e["id"], "kind": e["kind"], "title": e["title"], "body": e["body"],
+                    "at": e["created_at"].isoformat()} for e in events],
+        "pending": [{"id": m["id"], "text": m["text"], "interrupt": m["interrupt"],
+                     "at": m["created_at"].isoformat()} for m in pending],
+    }
+
+
+@router.post("/runs/{run_id}/messages")
+async def send_message(run_id: UUID, body: MessageIn, user: dict = Depends(current_user)):
+    err = await worker.post_message(user["id"], run_id, body.text.strip(), body.interrupt)
+    if err == "missing":
+        raise HTTPException(404, "Nie ma takiej sesji")
+    if err == "not_live":
+        raise HTTPException(409, "Ta sesja ruszyła bez podglądu — rozmowa działa w sesjach z włączonym podglądem")
+    if err == "finished":
+        raise HTTPException(409, "Sesja już się zakończyła")
+    return {"ok": True}
+
+
+@router.post("/runs/{run_id}/stop")
+async def stop_run(run_id: UUID, user: dict = Depends(current_user)):
+    done = await db.pool().fetchval(
+        "UPDATE gw_worker_runs SET stop_requested = TRUE WHERE id = $1 AND user_id = $2 AND status = 'running' AND live "
+        "RETURNING id", run_id, user["id"])
+    if not done:
+        raise HTTPException(409, "Sesja nie trwa albo ruszyła bez podglądu (wtedy kończy się sama)")
+    return {"ok": True}
 
 
 # ─── Zlecenia z dashboardu ────────────────────────────────────────────────
@@ -131,6 +192,14 @@ async def cancel_request(task_id: UUID, user: dict = Depends(current_user)):
 @router.post("/claim")
 async def claim(body: ClaimIn, app: dict = Depends(app_from_key)):
     return {"runs": await worker.claim(app["user_id"], body.accounts, body.host)}
+
+
+@router.post("/runs/{run_id}/live")
+async def live(run_id: UUID, body: LiveIn, app: dict = Depends(app_from_key)):
+    out = await worker.live_sync(app["user_id"], run_id, [e.model_dump() for e in body.events], body.phase)
+    if out is None:
+        raise HTTPException(409, "Sesja bez podglądu albo już zakończona")
+    return out
 
 
 @router.post("/runs/{run_id}/finish")

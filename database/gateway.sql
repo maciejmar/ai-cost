@@ -343,3 +343,31 @@ CREATE TABLE IF NOT EXISTS gw_worker_requests (
     run_when    TEXT NOT NULL CHECK (run_when IN ('now', 'next')),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Podgląd na żywo i rozmowa z agentem (włączane w ustawieniach agenta, domyślnie wyłączone):
+-- przebieg sesji (wypowiedzi agenta, użyte narzędzia, skrócone wyniki) i wiadomości właściciela do agenta.
+-- Kasowane po 7 dniach. Rollback: DROP TABLE gw_worker_events, gw_worker_messages;
+-- ALTER TABLE gw_worker_settings DROP COLUMN live; ALTER TABLE gw_worker_runs DROP COLUMN live, DROP COLUMN phase,
+-- DROP COLUMN stop_requested;
+ALTER TABLE gw_worker_settings ADD COLUMN IF NOT EXISTS live BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE gw_worker_runs ADD COLUMN IF NOT EXISTS live BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE gw_worker_runs ADD COLUMN IF NOT EXISTS phase TEXT;            -- working / waiting (przy podglądzie)
+ALTER TABLE gw_worker_runs ADD COLUMN IF NOT EXISTS stop_requested BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS gw_worker_events (
+    id         BIGSERIAL PRIMARY KEY,
+    run_id     UUID NOT NULL REFERENCES gw_worker_runs(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('assistant', 'tool', 'tool_result', 'user', 'status', 'error')),
+    title      TEXT NOT NULL DEFAULT '',
+    body       TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS gw_worker_events_run ON gw_worker_events (run_id, id);
+CREATE TABLE IF NOT EXISTS gw_worker_messages (
+    id           BIGSERIAL PRIMARY KEY,
+    run_id       UUID NOT NULL REFERENCES gw_worker_runs(id) ON DELETE CASCADE,
+    text         TEXT NOT NULL,
+    interrupt    BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    delivered_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS gw_worker_messages_run ON gw_worker_messages (run_id, id);

@@ -64,3 +64,111 @@ def test_final_text_reads_claude_json(tmp_path):
     log = tmp_path / "o.log"
     log.write_text("szum\n" + json.dumps({"type": "result", "result": "Gotowe.\nSTATUS: DONE"}) + "\n", encoding="utf-8")
     assert w.final_text("claude", log, tmp_path / "none") == "Gotowe.\nSTATUS: DONE"
+
+
+def test_question_status_and_live_prompt():
+    assert w.parse_status("Którą bazę wybrać: A czy B?\nSTATUS: QUESTION") == ("question", "")
+    assert "STATUS: QUESTION" in w.build_prompt(CTX, 30, live=True)
+    assert "QUESTION" not in w.build_prompt(CTX, 30)
+
+
+def test_claude_stream_events_for_live_view():
+    ev = w.claude_events({"type": "assistant", "message": {"content": [
+        {"type": "text", "text": "Czytam spec."},
+        {"type": "tool_use", "name": "Bash", "input": {"command": "npm test"}},
+        {"type": "tool_use", "name": "TodoWrite", "input": {"todos": [{"content": "A", "status": "completed"},
+                                                                      {"content": "B", "status": "pending"}]}}]}})
+    assert ev == [("assistant", "", "Czytam spec."), ("tool", "Bash", "npm test"), ("tool", "TodoWrite", "[x] A\n[ ] B")]
+    res = w.claude_events({"type": "user", "message": {"content": [
+        {"type": "tool_result", "is_error": True, "content": [{"type": "text", "text": "x" * 3000}]}]}})
+    assert res[0][:2] == ("tool_result", "błąd") and len(res[0][2]) <= 1501
+
+
+def test_codex_stream_events_for_live_view():
+    assert w.codex_events({"type": "item.started", "item": {"type": "command_execution", "command": "dir"}}) == \
+        [("tool", "Polecenie", "dir")]
+    assert w.codex_events({"type": "item.completed", "item": {"type": "agent_message", "text": "OK"}}) == \
+        [("assistant", "", "OK")]
+    assert w.codex_events({"type": "item.completed", "item": {
+        "type": "command_execution", "aggregated_output": "boom", "exit_code": 1}}) == [("tool_result", "kod 1", "boom")]
+    assert w.codex_events({"type": "item.completed", "item": {"type": "reasoning", "text": "..."}}) == []
+
+
+def test_commands_start_then_resume_session(tmp_path):
+    first, _ = w.agent_command(CTX, tmp_path, {"key": "claude-pro"}, {"claude_exe": "claude"}, tmp_path / "l", "s-1")
+    again, _ = w.agent_command(CTX, tmp_path, {"key": "claude-pro"}, {"claude_exe": "claude"}, tmp_path / "l", "s-1",
+                               resume=True)
+    assert first[2:4] == ["--session-id", "s-1"] and again[2:4] == ["--resume", "s-1"] and "stream-json" in again
+
+
+FAKE_CLI = r'''
+import json, sys
+prompt = sys.stdin.read()
+resumed = "--resume" in sys.argv
+print(json.dumps({"type": "system", "subtype": "init", "model": "fake"}))
+if not resumed:
+    print(json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Read", "input": {"file_path": "SPEC.md"}}]}}))
+    text = "Którą bazę wybrać: SQLite czy Postgres?\nSTATUS: QUESTION"
+else:
+    open("wybor.txt", "w").write(prompt)
+    text = "Zrobione na wybranej bazie.\nSTATUS: DONE"
+print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}))
+print(json.dumps({"type": "result", "result": text}))
+'''
+
+
+def test_live_conversation_question_answer_and_finish(tmp_path, monkeypatch):
+    fake = tmp_path / "fake_cli.py"
+    fake.write_text(FAKE_CLI, encoding="utf-8")
+    real = w.agent_command
+
+    def cmd(ctx, path, account, cfg, last, session=None, resume=False):
+        c, env = real(ctx, path, account, {"claude_exe": "claude"}, last, session, resume)
+        return [sys.executable, str(fake), *c[1:]], env
+
+    calls = []
+
+    def fake_api(config, path, body):
+        calls.append(body)
+        if path.endswith("/live"):
+            waiting = body.get("phase") == "waiting"
+            msgs = [{"text": "Postgres", "interrupt": False}] if waiting and not any(
+                c.get("phase") == "waiting" for c in calls[:-1]) else []
+            return {"messages": msgs, "stop": False, "deadline": "2030-01-01T00:00:00+00:00"}
+        return {}
+
+    monkeypatch.setattr(w, "agent_command", cmd)
+    monkeypatch.setattr(w, "api", fake_api)
+    monkeypatch.setattr(w, "WAIT_AFTER_S", 0)              # po DONE nie czekamy w teście
+    monkeypatch.setattr(w, "WORKER_DIR", tmp_path / "wd")
+    config = {"accounts": [{"key": "claude-pro", "type": "claude"}],
+              "worker": {"apps_dir": str(tmp_path / "apps")}}
+    result = w.execute(config, {**CTX, "live": True})
+    assert result["status"] == "done" and result["commits"] == 1
+    sent = [e for c in calls for e in c.get("events", [])]
+    assert ("tool", "Read", "SPEC.md") in [(e["kind"], e["title"], e["body"]) for e in sent]
+    assert any("SQLite czy Postgres" in e["body"] for e in sent if e["kind"] == "assistant")
+    repo = tmp_path / "apps" / "APP-28"
+    assert "Postgres" in (repo / "wybor.txt").read_text()          # odpowiedź właściciela dotarła do wznowionej sesji
+
+
+def test_without_live_nothing_is_sent(tmp_path, monkeypatch):
+    fake = tmp_path / "fake_cli.py"
+    fake.write_text(FAKE_CLI, encoding="utf-8")
+    real = w.agent_command
+    monkeypatch.setattr(w, "agent_command", lambda ctx, path, account, cfg, last, session=None, resume=False: (
+        [sys.executable, str(fake), *real(ctx, path, account, {"claude_exe": "claude"}, last, session, resume)[0][1:]],
+        dict(__import__("os").environ)))
+    monkeypatch.setattr(w, "api", lambda *a: (_ for _ in ()).throw(AssertionError("bez podglądu nic nie wysyłamy")))
+    monkeypatch.setattr(w, "WORKER_DIR", tmp_path / "wd")
+    result = w.execute({"accounts": [{"key": "claude-pro", "type": "claude"}],
+                        "worker": {"apps_dir": str(tmp_path / "apps")}}, CTX)
+    assert result["status"] == "blocked" and "pytanie" in result["summary"]
+
+
+def test_codex_gets_windows_sandbox_only_without_own_setting(tmp_path, monkeypatch):
+    monkeypatch.setattr(w.os, "name", "nt")
+    assert w.windows_sandbox(tmp_path) == ["-c", 'windows.sandbox="unelevated"']
+    (tmp_path / "config.toml").write_text('model = "x"\n\n[windows]\nsandbox = "elevated"\n', encoding="utf-8")
+    assert w.windows_sandbox(tmp_path) == []

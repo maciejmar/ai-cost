@@ -29,7 +29,11 @@ STALE_GRACE = timedelta(minutes=30)                # sesja bez raportu tyle po t
 TOOL = {"claude": "Claude Code", "chatgpt": "Codex"}
 RESULT_STATUS = {"done": "done", "continue": "queued", "blocked": "blocked", "failed": "queued"}
 
-DEFAULT_SETTINGS = {"mode": "start", "night_enabled": True, "night_from": 1, "night_to": 7}
+LIVE_RETENTION = timedelta(days=7)                 # przebieg sesji z podglądu kasowany po tylu dniach
+CHAT_EXTEND = timedelta(minutes=30)                # wiadomość od właściciela przedłuża sesję o tyle…
+CHAT_MAX = timedelta(hours=4)                      # …ale najwyżej do tylu od startu
+
+DEFAULT_SETTINGS = {"mode": "start", "night_enabled": True, "night_from": 1, "night_to": 7, "live": False}
 
 
 def in_hours(hour: int, start: int, end: int) -> bool:
@@ -95,12 +99,43 @@ def has_room(account: dict) -> bool:
                or w["remaining_percent"] >= MANUAL_MIN_REMAINING for w in account.get("windows") or [])
 
 
-def requested(tasks: list[dict], requests: list[dict], account: dict, when: str, accepted: set[str]) -> dict | None:
+def used_percent(account: dict) -> float | None:
+    """Ile puli konto już zużyło: najbardziej wykorzystane okno (ono ogranicza pracę).
+    Okno nierozpoczęte albo po resecie = 0%; okno bez odczytu pomijamy."""
+    known = []
+    for w in account.get("windows") or []:
+        if w.get("state") == "active" and w.get("remaining_percent") is not None:
+            known.append(100.0 - float(w["remaining_percent"]))
+        elif w.get("state") in ("idle", "reset_predicted"):
+            known.append(0.0)
+    return max(known) if known else None
+
+
+def usage_rank(account: dict) -> tuple:
+    used = used_percent(account)
+    short = next((100.0 - float(w["remaining_percent"]) for w in account.get("windows") or []
+                  if w.get("state") == "active" and w.get("remaining_percent") is not None
+                  and 0 < (w.get("window_seconds") or 0) <= 6 * 3600), 0.0)
+    return (used is None, used if used is not None else 0.0, short, account["key"])
+
+
+def least_used(accounts: list[dict], task: dict, accepted: set[str]) -> str | None:
+    """Konto z najmniejszym zużyciem spośród pasujących do zadania i z wolną pulą."""
+    fits = [a for a in accounts if has_room(a) and manual_ok(task, a["product"], accepted)]
+    return min(fits, key=usage_rank)["key"] if fits else None
+
+
+def requested(tasks: list[dict], requests: list[dict], account: dict, when: str, accepted: set[str],
+              auto: dict | None = None) -> dict | None:
+    """auto: task_id → konto wybrane automatycznie (najmniej zużyte) dla zleceń „teraz” bez wskazanego konta."""
     by_id = {t["id"]: t for t in tasks}
     for r in requests:                              # najstarsze zlecenie pierwsze
         t = by_id.get(r["task_id"])
-        if r["run_when"] == when and t and r["account_key"] in (None, account["key"]) \
-                and manual_ok(t, account["product"], accepted):
+        if r["run_when"] != when or not t or not manual_ok(t, account["product"], accepted):
+            continue
+        if r["account_key"] == account["key"]:
+            return t
+        if r["account_key"] is None and (auto is None or auto.get(r["task_id"]) == account["key"]):
             return t
     return None
 
@@ -162,12 +197,20 @@ async def claim(user_id, accounts: list[str], host: str, now: datetime | None = 
         user_id)]
     requests = [dict(r) for r in await db.pool().fetch(
         "SELECT * FROM gw_worker_requests WHERE user_id = $1 ORDER BY created_at", user_id)]
+    await db.pool().execute(
+        "DELETE FROM gw_worker_events e USING gw_worker_runs r WHERE e.run_id = r.id AND r.user_id = $1 "
+        "AND e.created_at < $2", user_id, now - LIVE_RETENTION)
+    await db.pool().execute(
+        "DELETE FROM gw_worker_messages m USING gw_worker_runs r WHERE m.run_id = r.id AND r.user_id = $1 "
+        "AND m.created_at < $2", user_id, now - LIVE_RETENTION)
+    free = [a for a in (present(dict(row), now) for row in usage) if a["key"] not in busy and a["product"] in TOOL]
     out = []
-    for row in usage:
-        account = present(dict(row), now)
-        if account["key"] in busy or account["product"] not in TOOL:
-            continue
-        task = requested(tasks, requests, account, "now", accepted) if has_room(account) else None
+    for account in free:
+        # Zlecenia „teraz” bez wskazanego konta idą do najmniej zużytego z wolnych kont wykonawcy
+        others = [a for a in free if a["key"] not in busy]
+        auto = {r["task_id"]: least_used(others, t, accepted) for r in requests if r["account_key"] is None
+                for t in tasks if t["id"] == r["task_id"]}
+        task = requested(tasks, requests, account, "now", accepted, auto) if has_room(account) else None
         if task:
             deadline = now + MANUAL_RUN
             opp = {"reason": "manual", "deadline": deadline, "minutes_left": MANUAL_RUN.total_seconds() / 60,
@@ -191,19 +234,71 @@ async def claim(user_id, accounts: list[str], host: str, now: datetime | None = 
         requests = [r for r in requests if r["task_id"] != task["id"]]
         await db.pool().execute("DELETE FROM gw_worker_requests WHERE task_id = $1", task["id"])
         idea_key = idea_of(task)
+        busy.add(account["key"])
         run_id = await db.pool().fetchval(
             """INSERT INTO gw_worker_runs (user_id, task_id, task_key, task_title, idea_key, account_key, product,
-                                          host, reason, deadline)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id""",
+                                          host, reason, deadline, live, phase)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id""",
             user_id, task["id"], task.get("source_ref"), task["title"], idea_key, account["key"],
-            account["product"], host[:120], opp["reason"], opp["deadline"],
+            account["product"], host[:120], opp["reason"], opp["deadline"], settings["live"],
+            "working" if settings["live"] else None,
         )
         await _sheet_status(user_id, task, "in_progress")
-        out.append(await _context(user_id, run_id, task, idea_key, account, opp, settings["mode"]))
+        out.append(await _context(user_id, run_id, task, idea_key, account, opp, settings))
     return out
 
 
-async def _context(user_id, run_id, task: dict, idea_key: str | None, account: dict, opp: dict, mode: str) -> dict:
+# ─── Podgląd na żywo i rozmowa ────────────────────────────────────────────
+
+async def live_sync(user_id, run_id, events: list[dict], phase: str | None, now: datetime | None = None) -> dict | None:
+    """Wykonawca dosyła przebieg sesji i odbiera wiadomości właściciela (oraz prośbę o zakończenie)."""
+    now = now or datetime.now(timezone.utc)
+    run = await db.pool().fetchrow(
+        "SELECT id, live, status, deadline, stop_requested FROM gw_worker_runs WHERE id = $1 AND user_id = $2",
+        run_id, user_id)
+    if not run or not run["live"] or run["status"] != "running":
+        return None
+    if events:
+        await db.pool().executemany(
+            "INSERT INTO gw_worker_events (run_id, kind, title, body, created_at) VALUES ($1, $2, $3, $4, $5)",
+            [(run_id, e["kind"], e.get("title", "")[:300], e.get("body", "")[:8000], now) for e in events])
+    if phase:
+        await db.pool().execute("UPDATE gw_worker_runs SET phase = $2 WHERE id = $1", run_id, phase)
+    msgs = await db.pool().fetch(
+        """UPDATE gw_worker_messages SET delivered_at = $2 WHERE run_id = $1 AND delivered_at IS NULL
+           RETURNING id, text, interrupt""", run_id, now)
+    msgs = sorted(msgs, key=lambda m: m["id"])
+    if msgs:   # wiadomość trafia do przebiegu dopiero, gdy agent ją dostał — kolejność zgadza się z sesją
+        await db.pool().executemany(
+            "INSERT INTO gw_worker_events (run_id, kind, title, body, created_at) VALUES ($1, 'user', '', $2, $3)",
+            [(run_id, m["text"], now) for m in msgs])
+    return {"messages": [{"text": m["text"], "interrupt": m["interrupt"]} for m in msgs],
+            "stop": run["stop_requested"], "deadline": run["deadline"].isoformat()}
+
+
+def extended_deadline(deadline: datetime, started_at: datetime, now: datetime) -> datetime:
+    """Rozmowa przedłuża sesję, żeby agent nie kończył w połowie odpowiedzi — z górnym limitem."""
+    return max(deadline, min(now + CHAT_EXTEND, started_at + CHAT_MAX))
+
+
+async def post_message(user_id, run_id, text: str, interrupt: bool, now: datetime | None = None) -> str | None:
+    now = now or datetime.now(timezone.utc)
+    run = await db.pool().fetchrow(
+        "SELECT live, status, deadline, started_at FROM gw_worker_runs WHERE id = $1 AND user_id = $2", run_id, user_id)
+    if not run:
+        return "missing"
+    if not run["live"]:
+        return "not_live"
+    if run["status"] != "running":
+        return "finished"
+    await db.pool().execute("INSERT INTO gw_worker_messages (run_id, text, interrupt) VALUES ($1, $2, $3)",
+                            run_id, text, interrupt)
+    await db.pool().execute("UPDATE gw_worker_runs SET deadline = $2 WHERE id = $1", run_id,
+                            extended_deadline(run["deadline"], run["started_at"], now))
+    return None
+
+
+async def _context(user_id, run_id, task: dict, idea_key: str | None, account: dict, opp: dict, settings: dict) -> dict:
     idea = spec = None
     if idea_key:
         idea = await db.pool().fetchrow(
@@ -212,7 +307,8 @@ async def _context(user_id, run_id, task: dict, idea_key: str | None, account: d
         spec = await db.pool().fetchrow(
             "SELECT markdown, status FROM gw_app_specs WHERE user_id = $1 AND idea_key = $2", user_id, idea_key)
     return {
-        "run_id": str(run_id), "account_key": account["key"], "product": account["product"], "mode": mode,
+        "run_id": str(run_id), "account_key": account["key"], "product": account["product"],
+        "mode": settings["mode"], "live": bool(settings["live"]),
         "reason": opp["reason"], "deadline": opp["deadline"].isoformat(),
         "task": {"id": str(task["id"]), "key": task.get("source_ref") or str(task["id"])[:8], "title": task["title"],
                  "description": task["description"], "kind": task["kind"], "effort": task["effort"]},

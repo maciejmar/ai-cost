@@ -12,6 +12,8 @@ Bramka wybiera i rezerwuje zadanie; agent uruchamia oficjalne CLI na Twojej subs
 Bezpieczniki: każda aplikacja to osobny lokalny repozytorium git (domyślnie ~/Documents/AGX/apps/APP-xx),
 praca na gałęzi agx/APP-xx, bez git push i bez wdrożeń, limit czasu do resetu okna / końca nocy.
 Bramka dostaje tylko status, liczbę commitów/plików i krótkie podsumowanie agenta (Telegram).
+Wyjątek: z włączonym „Podgląd i rozmowa” wykonawca dosyła na bieżąco przebieg sesji (wypowiedzi agenta, użyte
+narzędzia, skrócone wyniki) i odbiera wiadomości właściciela — agent pyta, właściciel odpowiada w ai-cost.
 Pełne logi zostają lokalnie w ~/.agx-usage/worker/logs.
 
 Użycie:
@@ -32,6 +34,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,6 +46,10 @@ DEFAULT_APPS_DIR = "~/Documents/AGX/apps"
 POLL_S = 300
 SAFETY_S = 120                  # zakończ sesję tyle przed terminem, żeby zdążyć zacommitować i zaraportować
 MIN_SESSION_S = 300
+SYNC_S = 3                      # co ile sekund przebieg idzie do podglądu w ai-cost
+WAIT_POLL_S = 4
+WAIT_QUESTION_S = 30 * 60       # tyle agent czeka na odpowiedź na pytanie
+WAIT_AFTER_S = 10 * 60          # tyle czeka na kolejne polecenie po zakończonym kroku
 TASK_NAME = "agx-worker"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 PRODUCT = {"claude": "claude", "codex": "chatgpt"}
@@ -103,7 +110,7 @@ def git(cwd: Path, *args: str, check: bool = True) -> str:
 
 def parse_status(text: str) -> tuple[str | None, str]:
     """Ostatnia linia STATUS: DONE / CONTINUE / BLOCKED[: powód] z odpowiedzi agenta."""
-    matches = list(re.finditer(r"STATUS:\s*(DONE|CONTINUE|BLOCKED)\b[:\s-]*(.*)", text or "", re.I))
+    matches = list(re.finditer(r"STATUS:\s*(DONE|CONTINUE|BLOCKED|QUESTION)\b[:\s-]*(.*)", text or "", re.I))
     if not matches:
         return None, ""
     m = matches[-1]
@@ -116,7 +123,7 @@ def hit_limit(text: str) -> bool:
 
 
 def summary_of(text: str) -> str:
-    text = re.sub(r"STATUS:\s*(DONE|CONTINUE|BLOCKED).*", "", text or "", flags=re.I).strip()
+    text = re.sub(r"STATUS:\s*(DONE|CONTINUE|BLOCKED|QUESTION).*", "", text or "", flags=re.I).strip()
     return text[-1500:]
 
 
@@ -157,7 +164,7 @@ def prepare(ctx: dict, apps_dir: Path) -> tuple[Path, str]:
     return path, branch
 
 
-def build_prompt(ctx: dict, minutes: int) -> str:
+def build_prompt(ctx: dict, minutes: int, live: bool = False) -> str:
     t, idea, spec = ctx["task"], ctx.get("idea") or {}, ctx.get("spec")
     spec_line = (f"`SPEC.md` — specyfikacja ({'ZAAKCEPTOWANA — trzymaj się zakresu' if spec['status'] == 'accepted' else 'propozycja, jeszcze niezaakceptowana'})"
                  if spec else "brak `SPEC.md` — specyfikacja nie powstała")
@@ -180,13 +187,162 @@ nie commituj (zrobi to wykonawca). Na końcu dopisz do `NOTES.md` sekcję
 Odpowiedz krótkim podsumowaniem po polsku (3–6 zdań: co zrobiłeś, co dalej), a w ostatniej linii dokładnie jedno z:
 STATUS: DONE — zadanie ukończone
 STATUS: CONTINUE — potrzebna kolejna sesja
-STATUS: BLOCKED: <powód> — potrzebna decyzja właściciela
+STATUS: BLOCKED: <powód> — potrzebna decyzja właściciela{LIVE_NOTE if live else ""}
 """
+
+
+LIVE_NOTE = """
+STATUS: QUESTION — zadajesz właścicielowi pytanie (napisz je konkretnie, z wariantami do wyboru)
+
+Właściciel obserwuje tę sesję na żywo w ai-cost i może odpisać. Gdy potrzebujesz jego decyzji, zamiast zgadywać
+zadaj pytanie i zakończ odpowiedź linią STATUS: QUESTION — jego odpowiedź przyjdzie jako kolejna wiadomość.
+Jego kolejne wiadomości traktuj jak polecenia w ramach tego zadania (te same zasady bezpieczeństwa)."""
+
+
+# ─── Podgląd na żywo i rozmowa (opcjonalne, włączane w dashboardzie) ─────
+
+def clip(text, n: int) -> str:
+    text = str(text or "").strip()
+    return text if len(text) <= n else text[:n] + "…"
+
+
+def tool_summary(name: str, inp) -> str:
+    if not isinstance(inp, dict):
+        return clip(inp, 600)
+    if name == "TodoWrite" and isinstance(inp.get("todos"), list):
+        mark = {"completed": "x", "in_progress": ">"}
+        return "\n".join(f"[{mark.get(t.get('status'), ' ')}] {t.get('content', '')}" for t in inp["todos"])
+    for key in ("command", "file_path", "path", "pattern", "query", "url", "description", "prompt"):
+        if inp.get(key):
+            return clip(inp[key], 600)
+    return clip(json.dumps(inp, ensure_ascii=False), 600)
+
+
+def result_text(content) -> str:
+    if isinstance(content, list):
+        return "\n".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
+    return str(content or "")
+
+
+def claude_events(obj: dict) -> list[tuple[str, str, str]]:
+    """Zdarzenia `claude -p --output-format stream-json` → (rodzaj, tytuł, treść) do podglądu."""
+    kind, out = obj.get("type"), []
+    content = (obj.get("message") or {}).get("content")
+    if kind == "assistant" and isinstance(content, list):
+        for b in content:
+            if b.get("type") == "text" and b.get("text", "").strip():
+                out.append(("assistant", "", b["text"].strip()))
+            elif b.get("type") == "tool_use":
+                out.append(("tool", str(b.get("name", "")), tool_summary(b.get("name", ""), b.get("input"))))
+    elif kind == "user" and isinstance(content, list):
+        for b in content:
+            if b.get("type") == "tool_result":
+                out.append(("tool_result", "błąd" if b.get("is_error") else "", clip(result_text(b.get("content")), 1500)))
+    elif kind == "system" and obj.get("subtype") == "init":
+        out.append(("status", "", f"Claude Code · model {obj.get('model', '?')}"))
+    return out
+
+
+def codex_events(obj: dict) -> list[tuple[str, str, str]]:
+    """Zdarzenia `codex exec --json` → (rodzaj, tytuł, treść)."""
+    kind, item = obj.get("type"), obj.get("item") or {}
+    it = item.get("type")
+    if kind == "item.started" and it == "command_execution":
+        return [("tool", "Polecenie", clip(item.get("command"), 600))]
+    if kind == "item.completed":
+        if it == "agent_message" and str(item.get("text", "")).strip():
+            return [("assistant", "", str(item["text"]).strip())]
+        if it == "command_execution":
+            code = item.get("exit_code")
+            return [("tool_result", f"kod {code}" if code not in (0, None) else "", clip(item.get("aggregated_output"), 1500))]
+        if it == "file_change":
+            return [("tool", "Zmiana plików", "\n".join(f"{c.get('kind', '')} {c.get('path', '')}"
+                                                       for c in item.get("changes") or []))]
+        if it == "web_search":
+            return [("tool", "Wyszukiwanie", clip(item.get("query"), 300))]
+        if it == "mcp_tool_call":
+            return [("tool", f"{item.get('server', '')}.{item.get('tool', '')}", "")]
+        if it == "todo_list":
+            return [("tool", "Plan", "\n".join(f"[{'x' if t.get('completed') else ' '}] {t.get('text', '')}"
+                                               for t in item.get("items") or []))]
+    if kind == "turn.failed":
+        return [("error", "", clip((obj.get("error") or {}).get("message"), 1000))]
+    if kind == "error":
+        return [("error", "", clip(obj.get("message"), 1000))]
+    return []
+
+
+class Live:
+    """Łącze z bramką w trakcie sesji z podglądem: przebieg → bramka, wiadomości właściciela ← bramka.
+    Bez podglądu nic nie wysyła (bramka dostaje wtedy tylko końcowy raport)."""
+
+    def __init__(self, config: dict, run_id: str, enabled: bool, deadline: datetime):
+        self.config, self.run_id, self.enabled, self.deadline = config, run_id, enabled, deadline
+        self.lock = threading.Lock()
+        self.buf: list[dict] = []
+        self.inbox: list[dict] = []
+        self.stop = False
+        self.last = 0.0
+
+    def add(self, kind: str, title: str = "", body: str = "") -> None:
+        if self.enabled:
+            with self.lock:
+                self.buf.append({"kind": kind, "title": clip(title, 290), "body": clip(body, 7900)})
+
+    def sync(self, phase: str | None = None, force: bool = False) -> None:
+        if not self.enabled or (not force and time.time() - self.last < SYNC_S):
+            return
+        with self.lock:
+            events, self.buf = self.buf[:300], self.buf[300:]
+        try:
+            r = api(self.config, f"/api/worker/runs/{self.run_id}/live", {"events": events, "phase": phase})
+        except Exception as exc:  # noqa: BLE001
+            log_line(f"podgląd {self.run_id}: {exc}")
+            with self.lock:
+                self.buf = (events + self.buf)[-2000:]
+            self.last = time.time()
+            return
+        self.last = time.time()
+        with self.lock:
+            self.inbox.extend(r.get("messages") or [])
+        self.stop = bool(r.get("stop"))
+        if r.get("deadline"):
+            self.deadline = datetime.fromisoformat(r["deadline"])
+
+    def interrupted(self) -> bool:
+        with self.lock:
+            return any(m.get("interrupt") for m in self.inbox)
+
+    def take(self) -> list[str]:
+        with self.lock:
+            msgs, self.inbox = self.inbox, []
+        return [m["text"] for m in msgs]
+
+    def seconds_left(self) -> float:
+        return self.deadline.timestamp() - time.time() - SAFETY_S
+
+    def wait(self, seconds: float) -> list[str]:
+        """Czeka na wiadomość właściciela (albo prośbę o zakończenie) najwyżej `seconds` i do terminu sesji."""
+        end = time.time() + seconds
+        self.sync(phase="waiting", force=True)
+        while not self.stop and not self.inbox and time.time() < end and self.seconds_left() > 0:
+            time.sleep(WAIT_POLL_S)
+            self.sync(force=True)
+        return self.take()
+
+
+def follow_up(messages: list[str]) -> str:
+    joined = "\n\n".join(messages)
+    return (f"Wiadomość od właściciela (czat w ai-cost):\n{joined}\n\n"
+            "Wykonaj to w ramach tego samego zadania i tych samych zasad. Na końcu odpowiedzi znowu jedna linia: "
+            "STATUS: DONE / STATUS: CONTINUE / STATUS: BLOCKED: <powód> / STATUS: QUESTION")
 
 
 # ─── Uruchomienie agenta ──────────────────────────────────────────────────
 
-def agent_command(ctx: dict, path: Path, account: dict, worker_cfg: dict, last_msg: Path) -> tuple[list[str], dict]:
+def agent_command(ctx: dict, path: Path, account: dict, worker_cfg: dict, last_msg: Path,
+                  session: str | None = None, resume: bool = False) -> tuple[list[str], dict]:
+    """Polecenie jednego kroku. Pierwszy krok zakłada sesję, kolejne ją wznawiają (rozmowa z właścicielem)."""
     env = dict(os.environ)
     if ctx["product"] == "claude":
         exe = worker_cfg.get("claude_exe") or shutil.which("claude")
@@ -195,50 +351,152 @@ def agent_command(ctx: dict, path: Path, account: dict, worker_cfg: dict, last_m
         tools = READ_TOOLS + WEB_TOOLS + (BUILD_TOOLS if ctx["task"]["kind"] in ("build", "test", "review") else [])
         if account.get("home") and au.expand(account["home"]) != Path.home() / ".claude":
             env["CLAUDE_CONFIG_DIR"] = str(au.expand(account["home"]))
-        return [exe, "-p", "--output-format", "json", "--permission-mode", "dontAsk",
+        sess = (["--resume" if resume else "--session-id", session] if session else [])
+        return [exe, "-p", *sess, "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
                 "--disallowedTools", *DENIED_TOOLS, "--allowedTools", *tools], env
     exe = au.codex_executable(worker_cfg.get("codex_exe"))
     if not exe:
         raise RuntimeError("Nie znaleziono Codex CLI — zainstaluj go albo ustaw worker.codex_exe")
-    env["CODEX_HOME"] = str(au.codex_home(account))
+    home = au.codex_home(account)
+    env["CODEX_HOME"] = str(home)
     # approval_policy=never: bez pytań o zgodę (exec i tak by je odrzucał); granice wyznacza piaskownica folderu
-    return [exe, "exec", "-C", str(path), "-s", "workspace-write", "-c", 'approval_policy="never"',
-            "-o", str(last_msg), "-"], env
+    extra = windows_sandbox(home)
+    if resume and session:
+        return [exe, "exec", "resume", session, "--json", "-c", 'approval_policy="never"',
+                "-c", 'sandbox_mode="workspace-write"', *extra, "-o", str(last_msg), "-"], env
+    return [exe, "exec", "--json", "-C", str(path), "-s", "workspace-write", "-c", 'approval_policy="never"',
+            *extra, "-o", str(last_msg), "-"], env
 
 
-def run_agent(cmd: list[str], env: dict, path: Path, prompt: str, timeout_s: int, log_path: Path) -> tuple[int | None, str]:
-    with open(log_path, "ab") as out:
-        proc = subprocess.Popen(cmd, cwd=path, env=env, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
+def windows_sandbox(home: Path) -> list[str]:
+    """Na Windows Codex bez ustawienia `[windows] sandbox` działa tylko do odczytu (agent nie zmieni plików).
+    Gdy konto nie ma własnego ustawienia, użyj piaskownicy bez uprawnień administratora (jak `codex` domyślnie
+    proponuje); zapis i tak ogranicza `workspace-write` do folderu aplikacji."""
+    if os.name != "nt":
+        return []
+    cfg = home / "config.toml"
+    text = cfg.read_text(encoding="utf-8", errors="replace") if cfg.exists() else ""
+    return [] if re.search(r"^\s*\[windows\]", text, re.M) else ["-c", 'windows.sandbox="unelevated"']
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WINDOW)
+    else:
+        proc.kill()
+
+
+def run_turn(cmd: list[str], env: dict, path: Path, prompt: str, log_path: Path, product: str, live: Live) -> dict:
+    """Jeden krok agenta: czyta strumień zdarzeń, przekazuje go do podglądu, pilnuje terminu i próśb właściciela."""
+    out = {"text": "", "session": None, "why": "", "code": None}
+    parse = claude_events if product == "claude" else codex_events
+    with open(log_path, "ab") as log, open(log_path.with_suffix(".err.log"), "ab") as err:
+        proc = subprocess.Popen(cmd, cwd=path, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
                                 creationflags=NO_WINDOW)
         try:
             proc.stdin.write(prompt.encode("utf-8"))
             proc.stdin.close()
         except OSError:
             pass
+
+        def reader() -> None:
+            texts = []
+            for raw in proc.stdout:
+                log.write(raw)
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line.startswith("{"):
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                for kind, title, body in parse(obj):
+                    live.add(kind, title, body)
+                    if kind == "assistant":
+                        texts.append(body)
+                if obj.get("type") == "result" and obj.get("result") is not None:
+                    out["text"] = str(obj["result"])
+                if obj.get("type") == "thread.started":
+                    out["session"] = obj.get("thread_id")
+            if not out["text"] and texts:
+                out["text"] = texts[-1]
+
+        t = threading.Thread(target=reader, daemon=True)
+        t.start()
+        while proc.poll() is None:
+            live.sync()
+            if live.seconds_left() <= 0:
+                out["why"] = "timeout"
+            elif live.stop:
+                out["why"] = "stop"
+            elif live.interrupted():
+                out["why"] = "interrupt"
+            if out["why"]:
+                kill_tree(proc)
+                break
+            time.sleep(1)
         try:
-            return proc.wait(timeout=timeout_s), ""
-        except subprocess.TimeoutExpired:
-            if os.name == "nt":
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
-                               creationflags=NO_WINDOW)
-            else:
-                proc.kill()
             proc.wait(timeout=30)
-            return None, "timeout"
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+        t.join(timeout=15)
+        out["code"] = proc.returncode
+    return out
 
 
 def final_text(product: str, log_path: Path, last_msg: Path) -> str:
-    raw = log_path.read_text(encoding="utf-8", errors="replace")
+    raw = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
     if product == "claude":
         for line in reversed(raw.strip().splitlines()):
             line = line.strip()
             if line.startswith("{") and '"result"' in line:
                 try:
-                    return str(json.loads(line).get("result") or "")
+                    obj = json.loads(line)
                 except ValueError:
-                    break
+                    continue
+                if obj.get("type") == "result" or "type" not in obj:
+                    return str(obj.get("result") or "")
         return raw[-3000:]
     return last_msg.read_text(encoding="utf-8", errors="replace") if last_msg.exists() else raw[-3000:]
+
+
+def converse(ctx: dict, path: Path, account: dict, worker_cfg: dict, prompt: str, live: Live,
+             log_path: Path, last_msg: Path) -> tuple[str, str, int | None]:
+    """Sesja: pierwszy krok z zadaniem, potem (przy podglądzie) kolejne kroki z wiadomościami właściciela.
+    Zwraca (tekst ostatniej odpowiedzi, powód przerwania, kod wyjścia)."""
+    product = ctx["product"]
+    session = str(uuid.uuid4()) if product == "claude" else None
+    first, text, why, code = True, "", "", None
+    while True:
+        cmd, env = agent_command(ctx, path, account, worker_cfg, last_msg, session=session, resume=not first)
+        live.sync(phase="working", force=True)
+        if last_msg.exists():
+            last_msg.unlink()
+        r = run_turn(cmd, env, path, prompt, log_path, product, live)
+        first, code, why = False, r["code"], r["why"]
+        session = session or r["session"]
+        text = r["text"] or (final_text(product, log_path, last_msg) if why == "" else text)
+        if why == "interrupt" and session:
+            live.add("status", "", "Krok przerwany — przekazuję Twoją wiadomość.")
+            prompt = follow_up(live.take())
+            continue
+        if why or not live.enabled or not session or (hit_limit(text) and parse_status(text)[0] is None):
+            return text, why, code
+        status, _ = parse_status(text)
+        if status in ("question", "blocked"):
+            wait, note = WAIT_QUESTION_S, "Agent czeka na Twoją odpowiedź"
+        else:
+            wait, note = WAIT_AFTER_S, "Krok zakończony — możesz dopisać kolejne polecenie, agent czeka"
+        wait = min(wait, max(live.seconds_left(), 0))
+        if wait < 60:
+            return text, why, code
+        live.add("status", "", f"{note} (do {int(wait // 60)} min).")
+        msgs = live.wait(wait)
+        if live.stop:
+            return text, "stop", code
+        if not msgs:
+            return text, why, code
+        prompt = follow_up(msgs)
 
 
 def execute(config: dict, ctx: dict) -> dict:
@@ -249,8 +507,8 @@ def execute(config: dict, ctx: dict) -> dict:
     logs = WORKER_DIR / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     log_path, last_msg = logs / f"{run_id}.log", logs / f"{run_id}.last.txt"
-    deadline = datetime.fromisoformat(ctx["deadline"]).timestamp()
-    timeout_s = int(deadline - time.time() - SAFETY_S)
+    live = Live(config, run_id, bool(ctx.get("live")), datetime.fromisoformat(ctx["deadline"]))
+    timeout_s = int(live.seconds_left())
     if timeout_s < MIN_SESSION_S:
         return {"status": "continue", "summary": "Za mało czasu do końca okna — zadanie wraca do kolejki."}
     try:
@@ -259,17 +517,21 @@ def execute(config: dict, ctx: dict) -> dict:
         return {"status": "blocked", "summary": f"Nie udało się przygotować repozytorium: {exc}"[:1500]}
     before = git(path, "rev-parse", "HEAD")
     spec_before = (path / "SPEC.md").read_text(encoding="utf-8") if (path / "SPEC.md").exists() else None
-    prompt = build_prompt(ctx, timeout_s // 60)
+    prompt = build_prompt(ctx, timeout_s // 60, live.enabled)
     try:
-        cmd, env = agent_command(ctx, path, account, worker_cfg, last_msg)
+        agent_command(ctx, path, account, worker_cfg, last_msg)
     except RuntimeError as exc:
         return {"status": "blocked", "summary": str(exc), "branch": branch}
     log_line(f"start {run_id} {ctx['account_key']} {task['key']} {path.name} ({timeout_s // 60} min)")
-    code, why = run_agent(cmd, env, path, prompt, timeout_s, log_path)
-    text = final_text(ctx["product"], log_path, last_msg)
+    live.add("status", "", f"Start: {task['key']} · repozytorium {path.name} · gałąź {branch}")
+    text, why, code = converse(ctx, path, account, worker_cfg, prompt, live, log_path, last_msg)
     status, reason = parse_status(text)
+    if status == "question":
+        status, reason = "blocked", reason or "pytanie do właściciela bez odpowiedzi"
     if why == "timeout":
         status, text = "continue", (text if status else "") + "\n(Sesja przerwana na koniec okna — kontynuacja w kolejnym.)"
+    elif why == "stop":
+        status, text = status or "continue", (text or "") + "\n(Sesję zakończył właściciel.)"
     elif hit_limit(text) and status is None:
         status, text = "continue", "Skończyła się pula okna — kontynuacja po resecie."
     elif status is None:
@@ -284,6 +546,8 @@ def execute(config: dict, ctx: dict) -> dict:
     files = len([f for f in git(path, "diff", "--name-only", before, "HEAD").splitlines() if f])
     spec_after = (path / "SPEC.md").read_text(encoding="utf-8") if (path / "SPEC.md").exists() else None
     log_line(f"koniec {run_id} {status} commits={commits} files={files}")
+    live.add("status", "", f"Koniec sesji: {status} · {commits} commit(y), {files} plików.")
+    live.sync(force=True)
     return {
         "status": status, "summary": summary_of(text), "branch": branch, "commits": commits, "files": files,
         "spec_markdown": spec_after if task["kind"] == "spec" and spec_after and spec_after != spec_before else None,

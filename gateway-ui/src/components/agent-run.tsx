@@ -1,17 +1,14 @@
 "use client";
 
-import { Bot, Play, TimerReset, X } from "lucide-react";
+import { Bot, Play, Sparkles, TimerReset, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type Subscription, type WorkerRequest, type WorkTask } from "@/lib/api";
+import { leastUsed, usedPercent } from "@/lib/agent";
 import { cn } from "@/lib/utils";
 
 const TOOL: Record<string, string> = { claude: "Claude Code", chatgpt: "Codex" };
 
-function shortWindow(s: Subscription) {
-  return s.windows.find((w) => (w.window_seconds ?? 0) > 0 && (w.window_seconds ?? 0) <= 6 * 3600);
-}
-
-/** Zlecenie zadania lokalnemu agentowi: teraz na wybranym koncie albo przed najbliższym resetem. */
+/** Zlecenie zadania lokalnemu agentowi: teraz (na najmniej zużytym albo wybranym koncie) albo przed resetem. */
 export function AgentRun({ task, accounts, request, onChange }: {
   task: WorkTask; accounts: Subscription[]; request?: WorkerRequest; onChange: () => void;
 }) {
@@ -42,6 +39,7 @@ export function AgentRun({ task, accounts, request, onChange }: {
 
   if (task.status !== "queued" || task.kind === "deploy") return null;
   const fitting = accounts.filter((a) => a.product in TOOL && (task.fit === "any" || task.fit === a.product));
+  const best = leastUsed(fitting);
 
   async function send(when: "now" | "next", account_key: string | null) {
     setBusy(true);
@@ -68,7 +66,7 @@ export function AgentRun({ task, accounts, request, onChange }: {
       <div className="flex flex-col items-start gap-1">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs text-foreground">
           {request.when === "now" ? <Play className="h-3 w-3" /> : <TimerReset className="h-3 w-3" />}
-          {request.when === "now" ? `teraz · ${acc?.label ?? "dowolne konto"}` : "przed resetem"}
+          {request.when === "now" ? `teraz · ${acc?.label ?? "najmniej zużyte konto"}` : "przed resetem"}
           <button aria-label="Anuluj zlecenie" onClick={cancel} className="ml-0.5 rounded-full hover:text-destructive"><X className="h-3 w-3" /></button>
         </span>
         {request.when === "now" && <span className="text-[11px] text-muted-foreground">ruszy przy najbliższym sprawdzeniu (do 5 min)</span>}
@@ -88,14 +86,26 @@ export function AgentRun({ task, accounts, request, onChange }: {
         <div className="fixed z-50 w-72 rounded-md border border-border bg-surface p-1 text-xs shadow-lg" style={{ top: open.top, right: open.right }}>
           <div className="px-2 pb-1 pt-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">Uruchom teraz</div>
           {fitting.length === 0 && <div className="px-2 py-1.5 text-muted-foreground">Brak konta z odczytem pasującego do zadania.</div>}
+          {fitting.length > 0 && (
+            <button onClick={() => send("now", null)} disabled={!best}
+              className="flex w-full items-start gap-1.5 rounded px-2 py-1.5 text-left hover:bg-muted disabled:opacity-50">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+              <span>
+                <span className="font-medium">Automatycznie — najmniej zużyte</span>
+                <span className="block text-muted-foreground">
+                  {best ? `teraz: ${best.label} · zużyte ${Math.round(usedPercent(best) ?? 0)}%` : "żadne konto nie ma teraz wolnej puli"}
+                </span>
+              </span>
+            </button>
+          )}
           {fitting.map((a) => {
-            const w = shortWindow(a);
-            const free = w?.state === "active" ? w.remaining_percent : w ? 100 : null;
+            const used = usedPercent(a);
+            const free = used == null ? null : 100 - used;
             return (
               <button key={a.key} onClick={() => send("now", a.key)}
                 className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left hover:bg-muted">
                 <span className="flex items-center gap-1.5"><Play className="h-3.5 w-3.5" /> {a.label} <span className="text-muted-foreground">· {TOOL[a.product]}</span></span>
-                {free != null && <span className={cn("tabular-nums", free < 10 ? "text-destructive" : "text-muted-foreground")}>{Math.round(free)}% wolne</span>}
+                {free != null && <span className={cn("tabular-nums", free < 10 ? "text-destructive" : "text-muted-foreground")}>{Math.round(used ?? 0)}% zużyte</span>}
               </button>
             );
           })}

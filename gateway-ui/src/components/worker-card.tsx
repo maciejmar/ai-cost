@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Moon, Play, Timer } from "lucide-react";
+import { Bot, MessagesSquare, Moon, Play, Timer } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -72,17 +72,20 @@ export function WorkerCard() {
           Gdy okno 5 h kończy się z niewykorzystaną pulą (progi jak w alertach) albo w godzinach nocnych, wykonawca na
           Twoim komputerze uruchamia Claude Code lub Codex na zadaniu z kolejki. Każda aplikacja ma lokalne repo
           (Dokumenty\AGX\apps\APP-xx, gałąź agx/APP-xx). Agent nie pushuje i nie wdraża — wynik przychodzi na Telegram.
+          Z włączonym podglądem pracę agenta widzisz na żywo w zakładce <Link className="underline" href="/agent">Agent</Link>{" "}
+          i możesz z nim rozmawiać (także z telefonu).
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {error && <p className="text-sm text-destructive">{error}</p>}
         {settings && (
-          <div className="grid gap-3 md:grid-cols-[2fr_1fr_1fr_1fr]">
+          <div className="grid gap-3 md:grid-cols-[2fr_1.4fr_1fr_1fr_1fr]">
             <Field label="Tryb" hint={MODES[settings.mode].hint}>
               <Select value={settings.mode} onChange={(e) => save({ mode: e.target.value as WorkerMode })}>
                 {Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
               </Select>
             </Field>
+            <LiveField settings={settings} save={save} />
             <Field label="Praca nocą" hint="Niezależnie od progów okna">
               <Select value={settings.night_enabled ? "1" : "0"} onChange={(e) => save({ night_enabled: e.target.value === "1" })}>
                 <option value="1">włączona</option>
@@ -132,6 +135,11 @@ export function WorkerCard() {
                       {r.branch && ` · ${r.branch}`}
                     </div>
                     {r.summary && <p className="mt-1 max-w-xl whitespace-pre-line text-xs text-muted-foreground">{r.summary}</p>}
+                    {r.live && (
+                      <Link href={`/agent/${r.id}`} className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+                        <MessagesSquare className="h-3.5 w-3.5" /> {r.status === "running" ? "Podgląd na żywo i rozmowa" : "Przebieg sesji"}
+                      </Link>
+                    )}
                   </Td>
                   <Td className="whitespace-nowrap">{TOOL[r.product] ?? r.product}<div className="text-xs text-muted-foreground">{r.account_key}</div></Td>
                   <Td className="whitespace-nowrap">
@@ -148,5 +156,16 @@ export function WorkerCard() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+export function LiveField({ settings, save }: { settings: WorkerSettings; save: (p: Partial<WorkerSettings>) => void }) {
+  return (
+    <Field label="Podgląd i rozmowa" hint="Przebieg sesji trafia do ai-cost i jest kasowany po 7 dniach">
+      <Select value={settings.live ? "1" : "0"} onChange={(e) => save({ live: e.target.value === "1" })}>
+        <option value="0">wyłączone</option>
+        <option value="1">włączone</option>
+      </Select>
+    </Field>
   );
 }

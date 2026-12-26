@@ -91,3 +91,36 @@ def test_requested_task_matches_account_and_when():
 def test_manual_run_needs_some_quota_left():
     assert worker.has_room(account(200, 60))
     assert not worker.has_room(account(200, 1))
+
+
+def two_windows(key, short_left, week_left, product="chatgpt"):
+    return {"key": key, "product": product, "windows": [
+        {"id": "primary", "window_seconds": 5 * 3600, "state": "active", "remaining_percent": short_left},
+        {"id": "secondary", "window_seconds": 7 * 86400, "state": "active", "remaining_percent": week_left}]}
+
+
+def test_least_used_account_counts_the_most_used_window():
+    plus = two_windows("chatgpt-plus", 100, 1)            # 5 h wolne, ale tydzień prawie wyczerpany
+    business = two_windows("chatgpt-business", 100, 98)
+    claude = {"key": "claude-pro", "product": "claude", "windows": [
+        {"id": "five_hour", "window_seconds": 5 * 3600, "state": "unknown", "remaining_percent": None},
+        {"id": "seven_day", "window_seconds": 7 * 86400, "state": "active", "remaining_percent": 96}]}
+    assert worker.used_percent(plus) == 99 and worker.used_percent(claude) == 4
+    assert worker.least_used([plus, business, claude], task(), set()) == "chatgpt-business"
+    assert worker.least_used([plus, claude], task(), set()) == "claude-pro"
+    assert worker.least_used([plus, claude], task(fit="chatgpt"), set()) is None       # plus bez wolnej puli
+
+
+def test_auto_request_goes_only_to_the_picked_account():
+    acc = account(200, 60)
+    reqs = [{"task_id": "a", "account_key": None, "run_when": "now"}]
+    assert worker.requested([task(id_="a")], reqs, acc, "now", set(), {"a": "chatgpt-business"}) is None
+    assert worker.requested([task(id_="a")], reqs, acc, "now", set(), {"a": "claude-pro"})["id"] == "a"
+
+
+def test_chat_extends_deadline_with_cap():
+    start = NOW - timedelta(hours=1)
+    assert worker.extended_deadline(NOW + timedelta(minutes=5), start, NOW) == NOW + timedelta(minutes=30)
+    assert worker.extended_deadline(NOW + timedelta(hours=2), start, NOW) == NOW + timedelta(hours=2)
+    late = NOW - timedelta(hours=3, minutes=50)
+    assert worker.extended_deadline(NOW, late, NOW) == late + timedelta(hours=4)
