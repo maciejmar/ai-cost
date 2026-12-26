@@ -124,6 +124,12 @@ export default function IdeaPage() {
         + (r.live ? "." : " (włącz tam „Podgląd i rozmowa”, żeby go oglądać).");
     });
 
+  const saveRepos = (source_repo: string, target_repo: string) =>
+    run("repos", async () => {
+      await api(base, { method: "PATCH", json: { source_repo, target_repo } });
+      return "Zapisano repozytoria aplikacji (także w arkuszu)";
+    });
+
   const onUpload = async (file: File) => {
     const text = await file.text();
     if (text.trim().length < 20) return setError("Plik jest pusty albo za krótki");
@@ -280,7 +286,7 @@ export default function IdeaPage() {
                 <span className="whitespace-nowrap" style={{ color: "var(--ad-muted)" }}>Serwer docelowy:</span>
                 <span className="font-medium">{idea.target_server || "nie wskazano (ustaw w tabeli lub arkuszu)"}</span>
               </div>
-              <AgentPanel accepted={spec?.status === "accepted"} busy={busy} onStart={startAgent} />
+              <AgentPanel idea={idea} accepted={spec?.status === "accepted"} busy={busy} onStart={startAgent} onSaveRepos={saveRepos} />
               <div>
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--ad-muted)" }}>Zadania ({card.tasks.length})</p>
                 <TaskList tasks={card.tasks} onChanged={load} onError={setError} />
@@ -293,12 +299,41 @@ export default function IdeaPage() {
   );
 }
 
-function AgentPanel({ accepted, busy, onStart }: { accepted: boolean; busy: string | null; onStart: (when: "now" | "queue") => void }) {
+function AgentPanel({ idea, accepted, busy, onStart, onSaveRepos }: {
+  idea: IdeaCard["idea"]; accepted: boolean; busy: string | null;
+  onStart: (when: "now" | "queue") => void; onSaveRepos: (source: string, target: string) => void;
+}) {
+  const [source, setSource] = useState(idea.source_repo ?? "");
+  const [target, setTarget] = useState(idea.target_repo ?? "");
+  useEffect(() => { setSource(idea.source_repo ?? ""); setTarget(idea.target_repo ?? ""); }, [idea.source_repo, idea.target_repo]);
+  const changed = source.trim() !== (idea.source_repo ?? "") || target.trim() !== (idea.target_repo ?? "");
+  const folder = `Documents\\AGX\\apps\\${idea.idea_key}`;
   return (
     <div className="ad-panel rounded-xl p-4">
       <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--ad-accent)" }}>
         <Robot weight="duotone" size={16} /> Praca agenta
       </p>
+      <div className="mb-3 space-y-2">
+        <label className="block">
+          <span className="mb-1 block text-xs" style={{ color: "var(--ad-muted)" }}>Repozytorium startowe (publiczne — agent pobierze je przy pierwszej sesji)</span>
+          <input className="ad-input w-full" placeholder="https://github.com/…/artex-plus" value={source} onChange={(e) => setSource(e.target.value)} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs" style={{ color: "var(--ad-muted)" }}>Repozytorium docelowe (agent nie wypycha — robisz to Ty)</span>
+          <input className="ad-input w-full" placeholder="https://github.com/…/nowa-aplikacja" value={target} onChange={(e) => setTarget(e.target.value)} />
+        </label>
+        {changed && (
+          <button className="ad-btn" disabled={!!busy} onClick={() => onSaveRepos(source.trim(), target.trim())}>
+            {busy === "repos" ? "Zapisuję…" : "Zapisz repozytoria"}
+          </button>
+        )}
+        {idea.target_repo && (
+          <p className="text-xs" style={{ color: "var(--ad-muted)" }}>
+            Po sesji wypchniesz pracę agenta z folderu <code>{folder}</code>:{" "}
+            <code className="select-all">git push origin agx/{idea.idea_key}</code>
+          </p>
+        )}
+      </div>
       {accepted ? (
         <>
           <p className="mb-3" style={{ color: "var(--ad-muted)" }}>

@@ -305,6 +305,8 @@ export type AppIdea = {
   audience: string;
   mvp_size: string;
   target_server: string;
+  source_repo: string;
+  target_repo: string;
   notes: string;
   synced_at: string;
   tasks: IdeaTask[];

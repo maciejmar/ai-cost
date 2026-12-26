@@ -380,3 +380,9 @@ ALTER TABLE gw_subscription_usage ADD COLUMN IF NOT EXISTS refresh_requested_at 
 -- „Na początek” w kolejce zadań: przypięte zadanie agent i alerty biorą przed innymi (ostatnio przypięte
 -- pierwsze), niezależnie od priorytetu z arkusza. Rollback: ALTER TABLE gw_work_tasks DROP COLUMN pinned_at;
 ALTER TABLE gw_work_tasks ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+
+-- Repozytoria aplikacji (kolumny w arkuszu): startowe — publiczne, agent klonuje je przy pierwszej sesji;
+-- docelowe — ustawiane jako remote „origin”, push robi człowiek. Rollback: ALTER TABLE gw_app_ideas
+-- DROP COLUMN source_repo, DROP COLUMN target_repo;
+ALTER TABLE gw_app_ideas ADD COLUMN IF NOT EXISTS source_repo TEXT NOT NULL DEFAULT '';
+ALTER TABLE gw_app_ideas ADD COLUMN IF NOT EXISTS target_repo TEXT NOT NULL DEFAULT '';

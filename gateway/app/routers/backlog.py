@@ -63,8 +63,14 @@ class SpecStatusIn(BaseModel):
     feedback: str = Field(default="", max_length=4000)
 
 
+REPO_URL = r"^(https://[\w.-]+(:\d+)?/[\w.~/-]+?(\.git)?/?|git@[\w.-]+:[\w.~/-]+?(\.git)?)$"
+
+
 class IdeaPatch(BaseModel):
-    target_server: str = Field(max_length=120)
+    target_server: str | None = Field(default=None, max_length=120)
+    # Repo startowe — publiczne (agent je klonuje bez logowania); docelowe — tylko remote „origin”, push robi człowiek
+    source_repo:   str | None = Field(default=None, max_length=300, pattern=r"^$|^https://[\w.-]+(:\d+)?/[\w.~/-]+?(\.git)?/?$")
+    target_repo:   str | None = Field(default=None, max_length=300, pattern=r"^$|" + REPO_URL[1:])
 
 
 async def _source(user_id) -> dict | None:
@@ -158,17 +164,22 @@ async def import_enrichment(body: ImportIn, user: dict = Depends(current_user)):
 
 @router.patch("/ideas/{idea_key}")
 async def update_idea(idea_key: str, body: IdeaPatch, user: dict = Depends(current_user)):
-    """Serwer docelowy aplikacji — zapis do arkusza i bazy (deploy tylko tam, gdzie wskazano)."""
-    value = body.target_server.strip()
+    """Serwer docelowy i repozytoria aplikacji — zapis do arkusza i bazy (deploy tylko tam, gdzie wskazano)."""
+    fields = {k: v.strip() for k, v in body.model_dump(exclude_none=True).items()}
+    if not fields:
+        raise HTTPException(422, "Brak zmian")
     try:
-        await backlog.write_idea_field(user["id"], idea_key, "target_server", value)
+        await backlog.write_idea_fields(user["id"], idea_key, fields)
     except (backlog.BacklogError, gsheets.SheetsError) as exc:
         raise HTTPException(502, str(exc)) from None
+    cols = list(fields)                              # nazwy kolumn z modelu (whitelist)
+    sets = ", ".join(f"{c} = ${i + 3}" for i, c in enumerate(cols))
     res = await db.pool().execute(
-        "UPDATE gw_app_ideas SET target_server = $3 WHERE user_id = $1 AND idea_key = $2", user["id"], idea_key, value)
+        f"UPDATE gw_app_ideas SET {sets} WHERE user_id = $1 AND idea_key = $2", user["id"], idea_key,
+        *[fields[c] for c in cols])
     if res == "UPDATE 0":
         raise HTTPException(404, "Nie ma takiego pomysłu")
-    return {"idea_key": idea_key, "target_server": value}
+    return {"idea_key": idea_key, **fields}
 
 
 # ─── Karta aplikacji: specyfikacja i ocena AI ─────────────────────────────

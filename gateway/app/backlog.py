@@ -38,6 +38,8 @@ IDEA_COLS: dict[str, str] = {
     "audience": "Dla kogo",
     "mvp_size": "Rozmiar MVP",
     "target_server": "Serwer docelowy",
+    "source_repo": "Repozytorium startowe",
+    "target_repo": "Repozytorium docelowe",
     "notes": "Uwagi",
 }
 USER_FIELDS = ("title", "description", "status")
@@ -170,7 +172,8 @@ def idea_record(x: dict) -> dict:
         "idea_key": x["idea_key"], "row_no": x["row_no"], "title": x["title"], "description": x["description"],
         "status": x["status"], "category": x["category"], "ai_native": parse_bool(x["ai_native"]),
         "market_score": parse_score(x["market_score"]), "rationale": x["rationale"], "audience": x["audience"],
-        "mvp_size": x["mvp_size"], "target_server": x["target_server"], "notes": x["notes"],
+        "mvp_size": x["mvp_size"], "target_server": x["target_server"], "source_repo": x["source_repo"],
+        "target_repo": x["target_repo"], "notes": x["notes"],
     }
 
 
@@ -308,18 +311,20 @@ async def _store(user_id, sheet: dict) -> dict:
             await con.execute(
                 """
                 INSERT INTO gw_app_ideas (user_id, idea_key, row_no, title, description, status, category, ai_native,
-                                          market_score, rationale, audience, mvp_size, target_server, notes, synced_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW())
+                                          market_score, rationale, audience, mvp_size, target_server, notes,
+                                          source_repo, target_repo, synced_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW())
                 ON CONFLICT (user_id, idea_key) DO UPDATE SET
                     row_no = EXCLUDED.row_no, title = EXCLUDED.title, description = EXCLUDED.description,
                     status = EXCLUDED.status, category = EXCLUDED.category, ai_native = EXCLUDED.ai_native,
                     market_score = EXCLUDED.market_score, rationale = EXCLUDED.rationale,
                     audience = EXCLUDED.audience, mvp_size = EXCLUDED.mvp_size,
-                    target_server = EXCLUDED.target_server, notes = EXCLUDED.notes, synced_at = NOW()
+                    target_server = EXCLUDED.target_server, notes = EXCLUDED.notes,
+                    source_repo = EXCLUDED.source_repo, target_repo = EXCLUDED.target_repo, synced_at = NOW()
                 """,
                 user_id, i["idea_key"], i["row_no"], i["title"], i["description"], i["status"], i["category"],
                 i["ai_native"], i["market_score"], i["rationale"], i["audience"], i["mvp_size"],
-                i["target_server"], i["notes"],
+                i["target_server"], i["notes"], i["source_repo"], i["target_repo"],
             )
         await con.execute(
             "DELETE FROM gw_work_tasks WHERE user_id = $1 AND source = 'sheet' AND NOT (source_ref = ANY($2::text[]))",

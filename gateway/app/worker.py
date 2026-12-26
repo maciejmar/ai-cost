@@ -302,7 +302,8 @@ async def _context(user_id, run_id, task: dict, idea_key: str | None, account: d
     idea = spec = None
     if idea_key:
         idea = await db.pool().fetchrow(
-            "SELECT title, description, audience, mvp_size, notes FROM gw_app_ideas WHERE user_id = $1 AND idea_key = $2",
+            "SELECT title, description, audience, mvp_size, notes, source_repo, target_repo FROM gw_app_ideas "
+            "WHERE user_id = $1 AND idea_key = $2",
             user_id, idea_key)
         spec = await db.pool().fetchrow(
             "SELECT markdown, status FROM gw_app_specs WHERE user_id = $1 AND idea_key = $2", user_id, idea_key)

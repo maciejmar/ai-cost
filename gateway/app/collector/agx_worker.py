@@ -129,24 +129,76 @@ def summary_of(text: str) -> str:
 
 # ─── Repozytorium aplikacji ───────────────────────────────────────────────
 
+PUBLIC_REPO = re.compile(r"^https://[\w.-]+(:\d+)?/[\w.~/-]+$")
+GITIGNORE = ["node_modules/", ".venv/", "__pycache__/", ".env", "*.log", "dist/", "build/", ".next/"]
+
+
+def clone_source(url: str, path: Path) -> None:
+    """Repozytorium startowe (publiczne) — klon bez logowania; jego remote zostaje jako „upstream”."""
+    if not PUBLIC_REPO.match(url) or "@" in url:
+        raise RuntimeError(f"Repozytorium startowe musi być publicznym adresem https:// bez loginu: {url}")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    try:
+        r = subprocess.run(["git", "clone", "--", url, str(path)], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", creationflags=NO_WINDOW, env=env, timeout=600)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Pobieranie {url} trwało ponad 10 min — przerwane") from None
+    if r.returncode:
+        raise RuntimeError(f"Nie udało się pobrać repozytorium startowego {url} (czy jest publiczne?): "
+                           f"{(r.stderr or r.stdout).strip()[-300:]}")
+    git(path, "remote", "rename", "origin", "upstream")
+
+
+def set_target(path: Path, url: str) -> None:
+    """Repozytorium docelowe jako remote „origin” — agent nie wypycha, push robi właściciel."""
+    if not url:
+        return
+    current = git(path, "remote", "get-url", "origin", check=False)
+    if current != url:
+        git(path, "remote", "set-url" if current else "add", "origin", url)
+
+
+def start_files(path: Path, key: str, idea: dict) -> None:
+    gi = path / ".gitignore"
+    lines = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
+    missing = [x for x in GITIGNORE if x not in lines]
+    if missing:
+        gi.write_text("\n".join(lines + missing) + "\n", encoding="utf-8")
+    if not (path / "README.md").exists():
+        (path / "README.md").write_text(f"# {key} · {idea.get('title', '')}\n\n{idea.get('description') or ''}\n",
+                                        encoding="utf-8")
+    if not (path / "NOTES.md").exists():
+        (path / "NOTES.md").write_text("# Notatki agenta (pamięć między sesjami)\n", encoding="utf-8")
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        f = path / name
+        old = f.read_text(encoding="utf-8") if f.exists() else ""
+        if RULES_MD not in old:            # zasady AGX dopisane do zasad z repozytorium startowego
+            f.write_text(f"{old.rstrip()}\n\n{RULES_MD}" if old.strip() else RULES_MD, encoding="utf-8")
+
+
 def prepare(ctx: dict, apps_dir: Path) -> tuple[Path, str]:
     idea = ctx.get("idea") or {}
     key = idea.get("key") or "zadania"
+    source = (idea.get("source_repo") or "").strip()
     path = apps_dir / key
-    path.mkdir(parents=True, exist_ok=True)
     if not (path / ".git").exists():
-        git(path, "init", "-b", "main")
+        if source:
+            if path.exists() and any(path.iterdir()):
+                raise RuntimeError(f"Folder {path} nie jest pusty — przenieś go, żeby agent mógł pobrać {source}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            clone_source(source, path)
+        else:
+            path.mkdir(parents=True, exist_ok=True)
+            git(path, "init", "-b", "main")
         git(path, "config", "user.name", "AGX agent")
         git(path, "config", "user.email", "agx-agent@localhost")
-        (path / ".gitignore").write_text("node_modules/\n.venv/\n__pycache__/\n.env\n*.log\ndist/\nbuild/\n.next/\n",
-                                         encoding="utf-8")
-        (path / "README.md").write_text(f"# {key} · {idea.get('title', '')}\n\n{idea.get('description') or ''}\n",
-                                        encoding="utf-8")
-        (path / "NOTES.md").write_text("# Notatki agenta (pamięć między sesjami)\n", encoding="utf-8")
-        for name in ("AGENTS.md", "CLAUDE.md"):
-            (path / name).write_text(RULES_MD, encoding="utf-8")
+        start_files(path, key, idea)
         git(path, "add", "-A")
-        git(path, "commit", "-m", f"agx: start projektu {key}")
+        git(path, "commit", "-m", f"agx: start projektu {key}" + (f" na bazie {source}" if source else ""))
+    elif source and not git(path, "remote", "get-url", "upstream", check=False):
+        raise RuntimeError(f"Folder {path} powstał bez repozytorium startowego — zmień jego nazwę, "
+                           f"a agent przy następnej sesji pobierze {source}")
+    set_target(path, (idea.get("target_repo") or "").strip())
     if git(path, "status", "--porcelain"):
         raise RuntimeError(f"Folder {path} ma niezacommitowane zmiany — zacommituj albo cofnij je, agent ich nie ruszy")
     branch = f"agx/{key}"
@@ -164,6 +216,16 @@ def prepare(ctx: dict, apps_dir: Path) -> tuple[Path, str]:
     return path, branch
 
 
+def repo_lines(idea: dict) -> str:
+    out = []
+    if idea.get("source_repo"):
+        out.append(f"Kod startowy: {idea['source_repo']} (pobrany do tego folderu, remote `upstream`) — rozwijasz "
+                   "istniejącą aplikację: najpierw poznaj jej strukturę, README i sposób uruchamiania.")
+    if idea.get("target_repo"):
+        out.append(f"Repozytorium docelowe: {idea['target_repo']} (remote `origin`) — wypycha je właściciel, nie Ty.")
+    return "".join(x + "\n" for x in out) + ("\n" if out else "")
+
+
 def build_prompt(ctx: dict, minutes: int, live: bool = False) -> str:
     t, idea, spec = ctx["task"], ctx.get("idea") or {}, ctx.get("spec")
     spec_line = (f"`SPEC.md` — specyfikacja ({'ZAAKCEPTOWANA — trzymaj się zakresu' if spec['status'] == 'accepted' else 'propozycja, jeszcze niezaakceptowana'})"
@@ -177,7 +239,7 @@ Rodzaj: {t['kind']} · rozmiar: {t['effort']}
 
 {KIND_GUIDE.get(t['kind'], '')}
 
-Kontekst w repozytorium: {spec_line}; `NOTES.md` — notatki z poprzednich sesji (przeczytaj najpierw); `AGENTS.md` — zasady.
+{repo_lines(idea)}Kontekst w repozytorium: {spec_line}; `NOTES.md` — notatki z poprzednich sesji (przeczytaj najpierw); `AGENTS.md` — zasady.
 Masz około {minutes} minut. Pracuj w małych krokach — lepiej mniej, ale działające i opisane.
 
 Zasady: pracuj tylko w tym folderze; bez git push, bez wdrożeń, bez łączenia z serwerami; bez sekretów;

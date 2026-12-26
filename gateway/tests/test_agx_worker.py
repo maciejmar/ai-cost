@@ -38,6 +38,40 @@ def test_prepare_creates_repo_branch_and_spec(tmp_path):
     assert "accepted" in w.git(path, "log", "-1", "--format=%s")
 
 
+def test_prepare_clones_source_repo_and_sets_target_remote(tmp_path, monkeypatch):
+    src = tmp_path / "artex-plus"
+    src.mkdir()
+    w.git(src, "init", "-b", "master")
+    (src / "AGENTS.md").write_text("# Zasady projektu\n", encoding="utf-8")
+    (src / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    w.git(src, "add", "-A")
+    w.git(src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "init")
+    monkeypatch.setattr(w, "PUBLIC_REPO", __import__("re").compile(".+"))   # lokalny „publiczny” repo w teście
+    idea = {**CTX["idea"], "key": "APP-77", "source_repo": str(src), "target_repo": "git@github.com:me/finder.git"}
+    path, branch = w.prepare({**CTX, "idea": idea}, tmp_path / "apps")
+    assert (path / "app.py").exists() and branch == "agx/APP-77"
+    assert w.git(path, "remote", "get-url", "upstream") == str(src)
+    assert w.git(path, "remote", "get-url", "origin") == "git@github.com:me/finder.git"
+    rules = (path / "AGENTS.md").read_text(encoding="utf-8")
+    assert rules.startswith("# Zasady projektu") and "git push" in rules     # zasady AGX dopisane, nie zastąpione
+    assert "na bazie" in w.git(path, "log", "-1", "master", "--format=%s") and w.git(path, "status", "--porcelain") == ""
+    assert "Kod startowy" in w.build_prompt({**CTX, "idea": idea}, 30) and "remote `origin`" in w.build_prompt(
+        {**CTX, "idea": idea}, 30)
+    # zmiana repo docelowego → nowy adres origin przy kolejnej sesji
+    w.prepare({**CTX, "idea": {**idea, "target_repo": "https://github.com/me/finder2"}}, tmp_path / "apps")
+    assert w.git(path, "remote", "get-url", "origin") == "https://github.com/me/finder2"
+
+
+def test_source_repo_must_be_public_https_and_folder_must_match(tmp_path):
+    import pytest
+    for bad in ("https://user:token@github.com/x/y", "file:///c/x", "git@github.com:x/y.git"):
+        with pytest.raises(RuntimeError, match="publicznym"):
+            w.clone_source(bad, tmp_path / "x")
+    w.prepare(CTX, tmp_path)                                  # folder bez repo startowego
+    with pytest.raises(RuntimeError, match="zmień jego nazwę"):
+        w.prepare({**CTX, "idea": {**CTX["idea"], "source_repo": "https://github.com/x/y"}}, tmp_path)
+
+
 def test_prepare_refuses_dirty_folder(tmp_path):
     path, _ = w.prepare(CTX, tmp_path)
     (path / "moje.txt").write_text("praca użytkownika", encoding="utf-8")

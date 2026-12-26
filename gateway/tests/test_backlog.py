@@ -39,7 +39,7 @@ def test_read_ideas_finds_header_adds_missing_columns_and_assigns_stable_ids():
     assert [x["row_no"] for x in ideas["rows"]] == [3, 4, 6]
     assert [x["idea_key"] for x in ideas["rows"]] == ["APP-01", "APP-02", "APP-03"]
     # Nowe kolumny dopisywane za ostatnią istniejącą, w stałej kolejności
-    assert ideas["missing"][0] == (3, "ID") and ideas["missing"][-1] == (11, "Uwagi")
+    assert ideas["missing"][0] == (3, "ID") and ideas["missing"][-1] == (13, "Uwagi")
     assert ideas["rows"][1]["status"] == "w toku"
 
 
