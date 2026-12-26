@@ -177,7 +177,7 @@ def test_push_buffers_offline_and_resends_in_order(tmp_path, monkeypatch):
     assert [r["accounts"][0]["key"] for r in c.read_outbox(outbox)] == ["r0", "r1"]
 
     monkeypatch.setattr(c, "send_report", lambda _c, report: sent.append(report["accounts"][0]["key"]) or {})
-    assert c.push(config, [{"key": "r2"}], outbox) == (3, 0)
+    assert c.push(config, [{"key": "r2"}], outbox) == (3, set())
     assert sent == ["r0", "r1", "r2"] and not outbox.exists()
 
 
@@ -331,3 +331,32 @@ def test_report_rejects_oversized_extras():
     with pytest.raises(ValueError):
         subscriptions.AccountIn(key="k", label="L", product="chatgpt", source="x",
                                 extras={f"k{i}": i for i in range(21)})
+
+
+RATE_EVENT = {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+    "five_hour": {"utilization": 0.09, "resetsAt": 1798295400, "status": "allowed"},
+    "seven_day": {"utilization": 0.01, "resetsAt": 1798876800, "status": "allowed"}}}}
+
+
+def test_rate_limit_event_becomes_claude_reading(tmp_path):
+    limits = c.limits_from_event(RATE_EVENT)
+    assert limits == {"five_hour": {"used_percentage": 9.0, "resets_at": 1798295400},
+                      "seven_day": {"used_percentage": 1.0, "resets_at": 1798876800}}
+    assert c.limits_from_event({"type": "assistant"}) is None
+    c.save_limits(tmp_path, limits, "probe")
+    snap = c.collect_claude({"key": "claude-pro", "type": "claude", "home": str(tmp_path)})
+    assert [(w["id"], w["used_percent"]) for w in snap["windows"]] == [("five_hour", 9.0), ("seven_day", 1.0)]
+
+
+def test_probe_only_when_reading_is_old_and_claude_is_working(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(c, "probe_claude", lambda account, exe=None: calls.append(account["key"]) or True)
+    acc = {"key": "claude-pro", "type": "claude", "home": str(tmp_path)}
+    now = c.now_ts()
+    assert not c.maybe_probe(acc, now)                      # brak pracy Claude Code — nie zaczynamy okna 5 h
+    (tmp_path / "projects" / "p").mkdir(parents=True)
+    (tmp_path / "projects" / "p" / "s.jsonl").write_text("{}\n", encoding="utf-8")
+    assert c.maybe_probe(acc, now) and calls == ["claude-pro"]          # pracuje + brak odczytu
+    c.save_limits(tmp_path, {"five_hour": {"used_percentage": 1, "resets_at": None}}, "probe")
+    assert not c.maybe_probe(acc, c.now_ts())                           # świeży odczyt
+    assert c.maybe_probe(acc, c.now_ts(), force=True)                   # prośba z dashboardu

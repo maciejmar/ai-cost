@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, History, PencilLine, Trash2 } from "lucide-react";
+import { AlertTriangle, History, Loader2, PencilLine, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useNow } from "@/components/session";
 import { TokenRing } from "@/components/token-ring";
@@ -43,6 +43,18 @@ export function SubscriptionCard({
   // Wszystkie okna po czasie resetu albo nieużywane → wiek odczytu nie zmienia stanu
   const stale = s.stale && !s.windows.every((w) => w.state === "reset_predicted" || w.state === "idle");
   const x = s.extras ?? {};
+  const [asked, setAsked] = useState(false);
+  const refreshing = asked || !!s.refresh_pending;
+  async function refresh() {
+    setAsked(true);
+    try {
+      await api(`/api/subscriptions/${s.key}/refresh`, { method: "POST" });
+      onSaved?.();
+    } catch {
+      setAsked(false);
+    }
+  }
+  useEffect(() => { if (!s.refresh_pending) setAsked(false); }, [s.observed_at, s.refresh_pending]);
 
   return (
     <Card>
@@ -66,6 +78,13 @@ export function SubscriptionCard({
             </Badge>
           )}
           <span className="ml-auto flex gap-1">
+            {s.source !== "manual" && (
+              <Button variant="ghost" size="icon" aria-label="Odśwież odczyt" disabled={refreshing}
+                title={refreshing ? "Odczyt zlecony — kolektor zrobi go w ciągu 5 min" : "Odśwież odczyt teraz (kolektor na komputerze, do 5 min)"}
+                onClick={refresh}>
+                {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+              </Button>
+            )}
             <Button variant="ghost" size="icon" aria-label="Historia" title="Historia odczytów" onClick={() => setPanel(panel === "history" ? "none" : "history")}>
               <History className="h-4 w-4" />
             </Button>
@@ -110,10 +129,11 @@ export function SubscriptionCard({
         )}
         {s.source === "claude-code-statusline" && (
           <p className={stale ? "text-xs text-warning" : "text-xs text-muted-foreground"}>
-            Anthropic podaje limity tylko Claude Code uruchomionemu w terminalu (polecenie <code>claude</code>) — odczyt
-            odświeża się przy każdej wiadomości tam wysłanej. Rozszerzenie VS Code i claude.ai zużywają tę samą pulę, ale
-            nie przekazują stanu, więc przy pracy tylko w nich odczyt się starzeje. Aby odświeżyć: wyślij cokolwiek w{" "}
-            <code>claude</code> w terminalu albo wpisz stan ręcznie (ołówek) z claude.ai → Ustawienia → Użycie.
+            Stan limitów podaje tylko Claude Code (terminal albo zapytanie kolektora). Gdy pracujesz w Claude Code — także
+            w VS Code — kolektor co 15 min sam robi minimalne zapytanie (Haiku, ułamek puli) i odświeża odczyt.
+            Przy pracy tylko w claude.ai kliknij <RefreshCw className="inline h-3 w-3" /> (odczyt w ciągu 5 min) albo wpisz
+            stan ręcznie (ołówek).
+            {refreshing && <span className="block font-medium text-foreground">Odczyt zlecony — pojawi się w ciągu 5 min.</span>}
           </p>
         )}
         {hasReading && stale && s.source !== "claude-code-statusline" && (

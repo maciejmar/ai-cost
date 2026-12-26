@@ -128,7 +128,23 @@ async def save(user_id, a: AccountIn, host: str | None) -> None:
 async def report(body: ReportIn, app: dict = Depends(app_from_key)):
     for a in body.accounts:
         await save(app["user_id"], a, body.host)
-    return {"accepted": len(body.accounts)}
+    keys = [a.key for a in body.accounts]
+    refresh = await db.pool().fetch(
+        """UPDATE gw_subscription_usage SET refresh_requested_at = NULL
+            WHERE user_id = $1 AND account_key = ANY($2::text[]) AND refresh_requested_at > NOW() - INTERVAL '30 minutes'
+        RETURNING account_key""", app["user_id"], keys)
+    return {"accepted": len(body.accounts), "refresh": [r["account_key"] for r in refresh]}
+
+
+@router.post("/{key}/refresh")
+async def request_refresh(key: str, user: dict = Depends(current_user)):
+    """Prośba o świeży odczyt — kolektor zrobi go przy najbliższym raporcie (do 5 min)."""
+    done = await db.pool().fetchval(
+        "UPDATE gw_subscription_usage SET refresh_requested_at = NOW() WHERE user_id = $1 AND account_key = $2 "
+        "RETURNING account_key", user["id"], key)
+    if not done:
+        raise HTTPException(404, "Nie ma takiego konta")
+    return {"ok": True}
 
 
 @router.post("/{key}/manual")
@@ -247,6 +263,7 @@ def present(row: dict, now: datetime | None = None, snapshots: list[dict] | None
         "plan": row["plan"],
         "source": row["source"],
         "host": row["host"],
+        "refresh_pending": bool(row.get("refresh_requested_at")),
         "error": row["error"],
         "observed_at": observed.isoformat() if observed else None,
         "reported_at": row["reported_at"].isoformat(),

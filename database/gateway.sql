@@ -371,3 +371,8 @@ CREATE TABLE IF NOT EXISTS gw_worker_messages (
     delivered_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS gw_worker_messages_run ON gw_worker_messages (run_id, id);
+
+-- „Odśwież odczyt” z dashboardu: kolektor dostaje prośbę w odpowiedzi na raport i robi nowy odczyt
+-- (Claude: minimalne `claude -p`, które zwraca stan limitów). Rollback: ALTER TABLE gw_subscription_usage
+-- DROP COLUMN refresh_requested_at;
+ALTER TABLE gw_subscription_usage ADD COLUMN IF NOT EXISTS refresh_requested_at TIMESTAMPTZ;

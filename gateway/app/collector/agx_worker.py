@@ -418,6 +418,10 @@ def run_turn(cmd: list[str], env: dict, path: Path, prompt: str, log_path: Path,
                     out["text"] = str(obj["result"])
                 if obj.get("type") == "thread.started":
                     out["session"] = obj.get("thread_id")
+                limits = au.limits_from_event(obj) if product == "claude" else None
+                if limits:   # sesja agenta przy okazji odświeża odczyt limitów Claude w dashboardzie
+                    au.save_limits(au.expand(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR")
+                                   else au.claude_home(), limits, "agent")
             if not out["text"] and texts:
                 out["text"] = texts[-1]
 

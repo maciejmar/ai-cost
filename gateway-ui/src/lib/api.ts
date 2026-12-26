@@ -172,6 +172,7 @@ export type Subscription = {
   plan: string | null;
   source: string;
   host: string | null;
+  refresh_pending?: boolean;
   error: string | null;
   observed_at: string | null;
   reported_at: string;

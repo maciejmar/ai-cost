@@ -36,6 +36,7 @@ import queue
 import shutil
 import socket
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -49,6 +50,11 @@ STATUSLINE_CACHE = "agx-usage-statusline.json"
 ORDER = {"five_hour": 0, "seven_day": 1, "seven_day_opus": 2, "seven_day_sonnet": 3}
 OUTBOX_MAX = 500               # ~1,7 doby raportów co 5 min
 APP_SERVER_TIMEOUT = 30
+PROBE_EVERY = 15 * 60          # odczyt limitów Claude przez `claude -p` najwyżej tak często, tylko gdy Claude Code pracuje
+PROBE_TIMEOUT = 90
+# Najtańsze możliwe zapytanie: Haiku, bez narzędzi, MCP, skilli i zapisu sesji (nie tworzy też transkryptu)
+PROBE_ARGS = ["-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+              "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
 
 WINDOW_LABELS = {
     "five_hour": "5 godzin",
@@ -176,12 +182,7 @@ def handle_statusline(stdin_text: str, home: Path | None = None) -> str:
     home = home or claude_home()
     limits = data.get("rate_limits")
     if isinstance(limits, dict) and limits:
-        try:
-            (home / STATUSLINE_CACHE).write_text(
-                json.dumps({"observed_at": now_ts(), "rate_limits": limits}), encoding="utf-8",
-            )
-        except OSError:
-            pass
+        save_limits(home, limits, "statusline")
     model = (data.get("model") or {}).get("display_name") or ""
     parts = [model] if model else []
     for w in claude_windows_from_limits(limits or {}, "used_percentage"):
@@ -191,6 +192,71 @@ def handle_statusline(stdin_text: str, home: Path | None = None) -> str:
         left = f" (reset {fmt_left(reset - now_ts())})" if reset and reset > now_ts() else ""
         parts.append(f"{'5h' if w['id'] == 'five_hour' else 'tydz.'} {w['used_percent']:.0f}%{left}")
     return " · ".join(parts)
+
+
+def save_limits(home: Path, limits: dict, via: str) -> None:
+    """Odczyt limitów Claude (format status line) do pliku, z którego czyta `collect_claude`."""
+    try:
+        (home / STATUSLINE_CACHE).write_text(
+            json.dumps({"observed_at": now_ts(), "rate_limits": limits, "via": via}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def limits_from_event(obj: dict) -> dict | None:
+    """Zdarzenie `rate_limit_event` ze strumienia `claude -p --output-format stream-json` → format status line.
+    `utilization` to ułamek (0.09 = 9%)."""
+    if not isinstance(obj, dict) or obj.get("type") != "rate_limit_event":
+        return None
+    windows = (obj.get("rate_limit_info") or {}).get("unifiedWindows") or {}
+    out = {wid: {"used_percentage": round(float(w["utilization"]) * 100, 1), "resets_at": w.get("resetsAt")}
+           for wid, w in windows.items() if isinstance(w, dict) and w.get("utilization") is not None}
+    return out or None
+
+
+def claude_env(account: dict | None) -> dict:
+    env = dict(os.environ)
+    home = claude_home(account)
+    if home != expand("~/.claude"):
+        env["CLAUDE_CONFIG_DIR"] = str(home)
+    return env
+
+
+def probe_claude(account: dict, exe: str | None = None) -> bool:
+    """Minimalne zapytanie oficjalnym Claude Code, tylko po to, żeby dostać stan limitów (rate_limit_event).
+    Zużywa ułamek puli; uruchamiane rzadko i tylko gdy Claude i tak pracuje albo na prośbę z dashboardu."""
+    exe = exe or shutil.which("claude")
+    if not exe:
+        return False
+    try:
+        r = subprocess.run([exe, *PROBE_ARGS], input="OK", capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=PROBE_TIMEOUT, cwd=tempfile.gettempdir(), env=claude_env(account),
+                           creationflags=0x08000000 if os.name == "nt" else 0)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    for line in r.stdout.splitlines():
+        try:
+            limits = limits_from_event(json.loads(line))
+        except ValueError:
+            continue
+        if limits:
+            save_limits(claude_home(account), limits, "probe")
+            return True
+    return False
+
+
+def maybe_probe(account: dict, now: float, force: bool = False, exe: str | None = None) -> bool:
+    """Odśwież odczyt, gdy jest stary, a Claude Code pracował w tym czasie (wtedy okno 5 h i tak trwa —
+    próba nie uruchamia nowego). `force` — prośba z dashboardu."""
+    home = claude_home(account)
+    try:
+        observed = json.loads((home / STATUSLINE_CACHE).read_text(encoding="utf-8")).get("observed_at") or 0
+    except (OSError, ValueError):
+        observed = 0
+    if not force:
+        if now - observed < PROBE_EVERY or not recent_files(home / "projects", "*.jsonl", now - PROBE_EVERY):
+            return False
+    return probe_claude(account, exe)
 
 
 def fmt_left(seconds: float) -> str:
@@ -514,12 +580,15 @@ def load_config(path: Path) -> dict:
     return {"accounts": DEFAULT_ACCOUNTS}
 
 
-def collect(config: dict) -> list[dict]:
+def collect(config: dict, refresh: set[str] | None = None) -> list[dict]:
     out = []
     exe = codex_executable(config.get("codex_path"))
     for account in config.get("accounts") or DEFAULT_ACCOUNTS:
         kind = account.get("type")
         if kind == "claude":
+            if config.get("claude_probe", True):
+                maybe_probe(account, now_ts(), force=account.get("key") in (refresh or set()),
+                            exe=(config.get("worker") or {}).get("claude_exe"))
             out.append(collect_claude(account))
         elif kind == "codex":
             out.append(collect_codex(account, exe=exe))
@@ -560,15 +629,15 @@ def send_report(config: dict, report: dict) -> dict:
     )
 
 
-def push(config: dict, accounts: list[dict], outbox: Path) -> tuple[int, int]:
-    """Wysyła zaległe raporty (od najstarszego) i bieżący. Zwraca (wysłane, w buforze)."""
+def push(config: dict, accounts: list[dict], outbox: Path) -> tuple[int, set[str]]:
+    """Wysyła zaległe raporty (od najstarszego) i bieżący. Zwraca (wysłane, konta do odświeżenia na prośbę z dashboardu)."""
     if not config.get("gateway_url") or not str(config.get("api_key", "")).startswith("agx_"):
         raise SystemExit("W konfiguracji brakuje gateway_url albo klucza api_key (agx_…)")
     pending = read_outbox(outbox) + [{"host": socket.gethostname(), "accounts": accounts}]
-    sent = 0
+    sent, last = 0, {}
     try:
         for report in pending:
-            send_report(config, report)
+            last = send_report(config, report) or {}
             sent += 1
     except urllib.error.HTTPError as e:
         if 400 <= e.code < 500 and e.code not in (408, 429):
@@ -581,7 +650,7 @@ def push(config: dict, accounts: list[dict], outbox: Path) -> tuple[int, int]:
         write_outbox(outbox, pending[sent:])
         raise
     write_outbox(outbox, [])
-    return sent, 0
+    return sent, set(last.get("refresh") or [])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -606,7 +675,9 @@ def main(argv: list[str] | None = None) -> int:
     outbox = outbox_path(args.config)
     while True:
         try:
-            sent, _ = push(config, collect(config), outbox)
+            sent, refresh = push(config, collect(config), outbox)
+            if refresh:      # „Odśwież odczyt” w dashboardzie — od razu nowy odczyt i drugi raport
+                push(config, collect(config, refresh), outbox)
             print(f"{datetime.now():%H:%M:%S} wysłano raportów: {sent}", flush=True)
         except (urllib.error.URLError, OSError) as e:
             queued = len(read_outbox(outbox))
