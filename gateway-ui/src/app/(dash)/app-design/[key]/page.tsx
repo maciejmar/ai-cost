@@ -8,7 +8,6 @@ import {
   DownloadSimple,
   Eye,
   FileText,
-  HardDrives,
   MagicWand,
   PencilSimple,
   Play,
@@ -124,10 +123,10 @@ export default function IdeaPage() {
         + (r.live ? "." : " (włącz tam „Podgląd i rozmowa”, żeby go oglądać).");
     });
 
-  const saveRepos = (source_repo: string, target_repo: string) =>
+  const saveTargets = (fields: { source_repo: string; target_repo: string; target_server: string }) =>
     run("repos", async () => {
-      await api(base, { method: "PATCH", json: { source_repo, target_repo } });
-      return "Zapisano repozytoria aplikacji (także w arkuszu)";
+      await api(base, { method: "PATCH", json: fields });
+      return "Zapisano repozytoria i serwer docelowy (także w arkuszu)";
     });
 
   const onUpload = async (file: File) => {
@@ -281,12 +280,7 @@ export default function IdeaPage() {
               </div>
               <Block title="Opis z arkusza">{idea.description || "—"}</Block>
               {idea.notes && <Block title="Uwagi" warn={/duplikat|skopiowan|błęd|ryzyk/i.test(idea.notes)}>{idea.notes}</Block>}
-              <div className="ad-panel flex items-center gap-2 rounded-xl px-4 py-3">
-                <HardDrives weight="duotone" size={18} style={{ color: "var(--ad-muted)" }} />
-                <span className="whitespace-nowrap" style={{ color: "var(--ad-muted)" }}>Serwer docelowy:</span>
-                <span className="font-medium">{idea.target_server || "nie wskazano (ustaw w tabeli lub arkuszu)"}</span>
-              </div>
-              <AgentPanel idea={idea} accepted={spec?.status === "accepted"} busy={busy} onStart={startAgent} onSaveRepos={saveRepos} />
+              <AgentPanel idea={idea} accepted={spec?.status === "accepted"} busy={busy} onStart={startAgent} onSave={saveTargets} />
               <div>
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--ad-muted)" }}>Zadania ({card.tasks.length})</p>
                 <TaskList tasks={card.tasks} onChanged={load} onError={setError} />
@@ -299,14 +293,19 @@ export default function IdeaPage() {
   );
 }
 
-function AgentPanel({ idea, accepted, busy, onStart, onSaveRepos }: {
+function AgentPanel({ idea, accepted, busy, onStart, onSave }: {
   idea: IdeaCard["idea"]; accepted: boolean; busy: string | null;
-  onStart: (when: "now" | "queue") => void; onSaveRepos: (source: string, target: string) => void;
+  onStart: (when: "now" | "queue") => void;
+  onSave: (fields: { source_repo: string; target_repo: string; target_server: string }) => void;
 }) {
   const [source, setSource] = useState(idea.source_repo ?? "");
   const [target, setTarget] = useState(idea.target_repo ?? "");
-  useEffect(() => { setSource(idea.source_repo ?? ""); setTarget(idea.target_repo ?? ""); }, [idea.source_repo, idea.target_repo]);
-  const changed = source.trim() !== (idea.source_repo ?? "") || target.trim() !== (idea.target_repo ?? "");
+  const [server, setServer] = useState(idea.target_server ?? "");
+  useEffect(() => {
+    setSource(idea.source_repo ?? ""); setTarget(idea.target_repo ?? ""); setServer(idea.target_server ?? "");
+  }, [idea.source_repo, idea.target_repo, idea.target_server]);
+  const changed = source.trim() !== (idea.source_repo ?? "") || target.trim() !== (idea.target_repo ?? "")
+    || server.trim() !== (idea.target_server ?? "");
   const folder = `Documents\\AGX\\apps\\${idea.idea_key}`;
   return (
     <div className="ad-panel rounded-xl p-4">
@@ -322,9 +321,14 @@ function AgentPanel({ idea, accepted, busy, onStart, onSaveRepos }: {
           <span className="mb-1 block text-xs" style={{ color: "var(--ad-muted)" }}>Repozytorium docelowe (agent nie wypycha — robisz to Ty)</span>
           <input className="ad-input w-full" placeholder="https://github.com/…/nowa-aplikacja" value={target} onChange={(e) => setTarget(e.target.value)} />
         </label>
+        <label className="block">
+          <span className="mb-1 block text-xs" style={{ color: "var(--ad-muted)" }}>Serwer docelowy (wdrażasz Ty — agent nie łączy się z serwerami)</span>
+          <input className="ad-input w-full" placeholder="np. 187.126.17.17 albo domena aplikacji" value={server} onChange={(e) => setServer(e.target.value)} />
+        </label>
         {changed && (
-          <button className="ad-btn" disabled={!!busy} onClick={() => onSaveRepos(source.trim(), target.trim())}>
-            {busy === "repos" ? "Zapisuję…" : "Zapisz repozytoria"}
+          <button className="ad-btn ad-btn-primary" disabled={!!busy}
+            onClick={() => onSave({ source_repo: source.trim(), target_repo: target.trim(), target_server: server.trim() })}>
+            {busy === "repos" ? "Zapisuję…" : "Zapisz"}
           </button>
         )}
         {idea.target_repo && (
