@@ -266,6 +266,7 @@ export type WorkTask = {
   status: TaskStatus;
   source: string;
   source_ref: string | null;
+  pinned_at: string | null;
   created_at: string;
   updated_at: string;
 };

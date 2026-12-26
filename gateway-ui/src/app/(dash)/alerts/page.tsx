@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, CheckCircle2, ListTodo, Plus, Send, Trash2, Unplug } from "lucide-react";
+import { BellRing, CheckCircle2, ListTodo, Pin, PinOff, Plus, Send, Trash2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/stat";
 import { Badge } from "@/components/ui/badge";
@@ -366,7 +366,7 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
       setError((e as Error).message);
     }
   }
-  async function patch(id: string, json: Partial<WorkTask>) {
+  async function patch(id: string, json: Partial<WorkTask> & { pinned?: boolean }) {
     await api(`/api/tasks/${id}`, { method: "PATCH", json });
     onChange();
   }
@@ -384,7 +384,7 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
             <ListTodo className="h-4 w-4" /> Kolejka zadań <Badge tone="primary">{queued} w kolejce</Badge>
           </CardTitle>
           <CardDescription>
-            Z tej listy alert dobiera do 3 zadań, a agent bierze pierwsze pasujące, gdy kończy się okno. „Zleć agentowi” wskazuje konkretne zadanie — teraz na wybranym koncie albo przed najbliższym resetem.
+            Z tej listy alert dobiera do 3 zadań, a agent bierze pierwsze pasujące, gdy kończy się okno. Pinezka stawia zadanie na początku kolejki. „Zleć agentowi” wskazuje konkretne zadanie — teraz na wybranym koncie albo przed najbliższym resetem.
           </CardDescription>
         </div>
         <Button size="sm" variant="outline" onClick={() => setOpen(!open)}>
@@ -457,6 +457,9 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
               {tasks.map((t) => (
                 <tr key={t.id} className={t.status === "done" || t.status === "dropped" ? "opacity-50" : undefined}>
                   <Td>
+                    {t.pinned_at && t.status === "queued" && (
+                      <Badge tone="primary" className="mb-1"><Pin className="mr-1 h-3 w-3" /> Pierwsze w kolejce</Badge>
+                    )}
                     <div className="font-medium">{t.title}</div>
                     <div className="text-xs text-muted-foreground">{[t.project, t.description].filter(Boolean).join(" · ")}</div>
                   </Td>
@@ -473,7 +476,15 @@ function TasksCard({ tasks, onChange }: { tasks: WorkTask[]; onChange: () => voi
                     <AgentRun task={t} accounts={accounts} request={requests.find((r) => r.task_id === t.id)}
                       onChange={() => { loadAgent(); onChange(); }} />
                   </Td>
-                  <Td>
+                  <Td className="whitespace-nowrap">
+                    {t.status === "queued" && (
+                      <Button variant="ghost" size="icon"
+                        aria-label={t.pinned_at ? "Odepnij z początku kolejki" : "Na początek kolejki"}
+                        title={t.pinned_at ? "Odepnij z początku kolejki" : "Na początek kolejki — agent i alerty wezmą je pierwsze"}
+                        onClick={() => patch(t.id, { pinned: !t.pinned_at })}>
+                        {t.pinned_at ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+                      </Button>
+                    )}
                     <Button variant="ghost" size="icon" aria-label="Usuń zadanie" onClick={() => remove(t.id)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>

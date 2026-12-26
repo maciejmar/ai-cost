@@ -114,13 +114,16 @@ def pick_tasks(tasks: list[dict], product: str, minutes_left: float, limit: int 
     allowed = {"S"} if minutes_left <= 120 else {"S", "M"} if minutes_left <= 1440 else {"S", "M", "L"}
     order = {"S": 0, "M": 1, "L": 2}
     fitting = [t for t in tasks if t.get("status") == "queued" and t.get("fit") in (product, "any")]
+    # „Na początek”: przypięte zadania idą pierwsze (ostatnio przypięte najpierw), nawet gdy są większe
+    pinned = sorted((t for t in fitting if t.get("pinned_at")), key=lambda t: t["pinned_at"], reverse=True)
+    rest = [t for t in fitting if not t.get("pinned_at")]
     best = sorted(
-        (t for t in fitting if t.get("effort") in allowed),
+        (t for t in rest if t.get("effort") in allowed),
         key=lambda t: (-int(t.get("priority") or 0), order.get(t.get("effort"), 1)),
     )
-    if not best:          # nic nie mieści się w czasie — zaproponuj najmniejsze kawałki większych zadań
-        best = sorted(fitting, key=lambda t: (order.get(t.get("effort"), 1), -int(t.get("priority") or 0)))
-    return best[:limit]
+    if not best and not pinned:   # nic nie mieści się w czasie — zaproponuj najmniejsze kawałki większych zadań
+        best = sorted(rest, key=lambda t: (order.get(t.get("effort"), 1), -int(t.get("priority") or 0)))
+    return (pinned + best)[:limit]
 
 
 def backlog_suggestions(ideas: list[dict], public_url: str, limit: int = 3) -> list[dict]:
@@ -217,7 +220,8 @@ def is_quiet(now: datetime, quiet_from: int, quiet_to: int) -> bool:
 
 async def load_tasks(user_id) -> list[dict]:
     rows = await db.pool().fetch(
-        "SELECT * FROM gw_work_tasks WHERE user_id = $1 AND status = 'queued' ORDER BY priority DESC, created_at",
+        "SELECT * FROM gw_work_tasks WHERE user_id = $1 AND status = 'queued' "
+        "ORDER BY pinned_at DESC NULLS LAST, priority DESC, created_at",
         user_id,
     )
     return [dict(r) for r in rows]

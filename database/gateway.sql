@@ -376,3 +376,7 @@ CREATE INDEX IF NOT EXISTS gw_worker_messages_run ON gw_worker_messages (run_id,
 -- (Claude: minimalne `claude -p`, które zwraca stan limitów). Rollback: ALTER TABLE gw_subscription_usage
 -- DROP COLUMN refresh_requested_at;
 ALTER TABLE gw_subscription_usage ADD COLUMN IF NOT EXISTS refresh_requested_at TIMESTAMPTZ;
+
+-- „Na początek” w kolejce zadań: przypięte zadanie agent i alerty biorą przed innymi (ostatnio przypięte
+-- pierwsze), niezależnie od priorytetu z arkusza. Rollback: ALTER TABLE gw_work_tasks DROP COLUMN pinned_at;
+ALTER TABLE gw_work_tasks ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;

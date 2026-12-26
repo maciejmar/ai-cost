@@ -193,8 +193,8 @@ async def claim(user_id, accounts: list[str], host: str, now: datetime | None = 
     accepted = {r["idea_key"] for r in await db.pool().fetch(
         "SELECT idea_key FROM gw_app_specs WHERE user_id = $1 AND status = 'accepted'", user_id)}
     tasks = [dict(r) for r in await db.pool().fetch(
-        "SELECT * FROM gw_work_tasks WHERE user_id = $1 AND status = 'queued' ORDER BY priority DESC, created_at",
-        user_id)]
+        "SELECT * FROM gw_work_tasks WHERE user_id = $1 AND status = 'queued' "
+        "ORDER BY pinned_at DESC NULLS LAST, priority DESC, created_at", user_id)]
     requests = [dict(r) for r in await db.pool().fetch(
         "SELECT * FROM gw_worker_requests WHERE user_id = $1 ORDER BY created_at", user_id)]
     await db.pool().execute(

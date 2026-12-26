@@ -106,6 +106,15 @@ def test_pick_tasks_falls_back_to_smallest_when_nothing_fits():
     assert [t["id"] for t in alerts.pick_tasks(only_big, "claude", 30)] == ["2"]
 
 
+def test_pick_tasks_puts_pinned_first_even_when_bigger():
+    from datetime import datetime, timezone
+    early, late = datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc)
+    tasks = [dict(TASKS[0]), {**TASKS[2], "fit": "any", "priority": 10, "effort": "L", "pinned_at": early},
+             {**TASKS[1], "fit": "any", "priority": 5, "pinned_at": late}]
+    assert [t["id"] for t in alerts.pick_tasks(tasks, "chatgpt", 45)] == ["2", "3", "1"]
+    assert [t["id"] for t in alerts.pick_tasks(tasks, "chatgpt", 45, limit=1)] == ["2"]
+
+
 def test_message_is_escaped_and_in_warsaw_time():
     [a] = due([win("primary", 30.0, timedelta(minutes=45))])
     a["account_label"] = "Plus <b>&"

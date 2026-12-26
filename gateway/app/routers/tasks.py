@@ -39,14 +39,15 @@ class TaskPatch(BaseModel):
     fit:         Fit | None = None
     priority:    int | None = Field(default=None, ge=0, le=100)
     status:      Status | None = None
+    pinned:      bool | None = None          # „Na początek”: True przypina (pinned_at = teraz), False odpina
 
 
 def _out(row) -> dict:
     d = dict(row)
     d["id"] = str(d["id"])
     d.pop("user_id", None)
-    for k in ("created_at", "updated_at"):
-        d[k] = d[k].isoformat()
+    for k in ("created_at", "updated_at", "pinned_at"):
+        d[k] = d[k].isoformat() if d.get(k) else None
     return d
 
 
@@ -54,7 +55,7 @@ def _out(row) -> dict:
 async def list_tasks(status: Status | None = Query(None), user: dict = Depends(current_user)):
     rows = await db.pool().fetch(
         """SELECT * FROM gw_work_tasks WHERE user_id = $1 AND ($2::text IS NULL OR status = $2)
-           ORDER BY status = 'queued' DESC, priority DESC, created_at""",
+           ORDER BY status = 'queued' DESC, pinned_at DESC NULLS LAST, priority DESC, created_at""",
         user["id"], status,
     )
     return [_out(r) for r in rows]
@@ -76,8 +77,12 @@ async def update_task(task_id: UUID, body: TaskPatch, user: dict = Depends(curre
     changes = body.model_dump(exclude_none=True)
     if not changes:
         raise HTTPException(422, "Brak zmian")
+    pinned = changes.pop("pinned", None)
     cols = list(changes)              # nazwy kolumn z modelu (whitelist), wartości jako parametry
-    sets = ", ".join(f"{c} = ${i + 3}" for i, c in enumerate(cols))
+    parts = [f"{c} = ${i + 3}" for i, c in enumerate(cols)]
+    if pinned is not None:
+        parts.append("pinned_at = NOW()" if pinned else "pinned_at = NULL")
+    sets = ", ".join(parts)
     row = await db.pool().fetchrow(
         f"UPDATE gw_work_tasks SET {sets}, updated_at = NOW() WHERE id = $1 AND user_id = $2 RETURNING *",
         task_id, user["id"], *[changes[c] for c in cols],
