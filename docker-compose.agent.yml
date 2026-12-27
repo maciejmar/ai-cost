@@ -9,6 +9,9 @@ services:
     container_name: agx-agent
     hostname: agx-docker
     restart: unless-stopped
+    # na serwerze: agent nie może zagłodzić aplikacji obok
+    cpus: "${AGX_CPUS:-2}"
+    mem_limit: "${AGX_MEM:-4g}"
     environment:
       CLAUDE_CONFIG_DIR: /home/node/.claude   # cała konfiguracja Claude Code w wolumenie
       GIT_AUTHOR_NAME: agx-agent
@@ -17,11 +20,11 @@ services:
       GIT_COMMITTER_EMAIL: agx-agent@localhost
     volumes:
       # klucz agx_ i adres bramki — tylko do odczytu
-      - ${USERPROFILE}/.agx-usage/config.json:/home/node/.agx-usage/config.json:ro
+      - ${USERPROFILE:-${HOME}}/.agx-usage/config.json:/home/node/.agx-usage/config.json:ro
       # logi sesji widoczne w Windows
-      - ${USERPROFILE}/.agx-usage/worker-docker:/home/node/.agx-usage/worker
+      - ${USERPROFILE:-${HOME}}/.agx-usage/worker-docker:/home/node/.agx-usage/worker
       # repozytoria aplikacji — te same foldery co dotąd
-      - ${USERPROFILE}/Documents/AGX/apps:/home/node/Documents/AGX/apps
+      - ${USERPROFILE:-${HOME}}/Documents/AGX/apps:/home/node/Documents/AGX/apps
       # osobne logowania CLI w kontenerze (nie współdzielą tokenów z Windows)
       - agx-claude:/home/node/.claude
       - agx-codex:/home/node/.codex
