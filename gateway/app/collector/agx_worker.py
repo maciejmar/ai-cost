@@ -18,6 +18,7 @@ Pełne logi zostają lokalnie w ~/.agx-usage/worker/logs.
 
 Użycie:
   python agx_worker.py tick        # jedno sprawdzenie; gdy jest praca — działa do jej końca (harmonogram co 5 min)
+  python agx_worker.py loop        # bez końca, co 5 min (kontener: docker-compose.agent.yml)
   python agx_worker.py status      # ostatnie sesje z lokalnych logów
   python agx_worker.py install     # kopiuje skrypty do ~/.agx-usage i zakłada zadanie harmonogramu „agx-worker”
   python agx_worker.py uninstall   # usuwa zadanie harmonogramu
@@ -60,6 +61,14 @@ BUILD_TOOLS = [f"Bash({c}:*)" for c in (
     "npm", "npx", "node", "pnpm", "yarn", "python", "py", "pip", "pytest", "uv", "ruff", "tsc",
     "git status", "git diff", "git log", "git show", "ls", "dir", "mkdir", "cat", "type",
 )]
+# W kontenerze (docker-compose.agent.yml) piaskownicą jest kontener: agent może instalować zależności i narzędzia
+# (npm install, go mod download, go install, pip), ale nadal bez push, zmian remote, SSH i Dockera.
+IN_CONTAINER = os.environ.get("AGX_CONTAINER") == "1"
+CONTAINER_NOTE = """
+Działasz w kontenerze Docker AGX (Linux, bash) z Go, Node.js i Pythonem. Możesz pobierać zależności z rejestrów
+pakietów (npm install, go mod download, go install, pip install) i uruchamiać testy oraz budowanie — rób to,
+zamiast zgłaszać brak narzędzi. Nadal: bez git push, bez wdrożeń, bez łączenia z serwerami aplikacji.
+"""
 DENIED_TOOLS = ["Bash(git push:*)", "Bash(git remote:*)", "Bash(ssh:*)", "Bash(scp:*)", "Bash(docker:*)",
                 "Bash(curl:*)", "Bash(wget:*)"]
 
@@ -250,7 +259,7 @@ Odpowiedz krótkim podsumowaniem po polsku (3–6 zdań: co zrobiłeś, co dalej
 STATUS: DONE — zadanie ukończone
 STATUS: CONTINUE — potrzebna kolejna sesja
 STATUS: BLOCKED: <powód> — potrzebna decyzja właściciela{LIVE_NOTE if live else ""}
-"""
+{CONTAINER_NOTE if IN_CONTAINER else ""}"""
 
 
 LIVE_NOTE = """
@@ -410,7 +419,8 @@ def agent_command(ctx: dict, path: Path, account: dict, worker_cfg: dict, last_m
         exe = worker_cfg.get("claude_exe") or shutil.which("claude")
         if not exe:
             raise RuntimeError("Nie znaleziono Claude Code CLI (`claude`) — zainstaluj go albo ustaw worker.claude_exe")
-        tools = READ_TOOLS + WEB_TOOLS + (BUILD_TOOLS if ctx["task"]["kind"] in ("build", "test", "review") else [])
+        build = ["Bash"] if IN_CONTAINER else BUILD_TOOLS
+        tools = READ_TOOLS + WEB_TOOLS + (build if ctx["task"]["kind"] in ("build", "test", "review") else [])
         if account.get("home") and au.expand(account["home"]) != Path.home() / ".claude":
             env["CLAUDE_CONFIG_DIR"] = str(au.expand(account["home"]))
         sess = (["--resume" if resume else "--session-id", session] if session else [])
@@ -421,12 +431,14 @@ def agent_command(ctx: dict, path: Path, account: dict, worker_cfg: dict, last_m
         raise RuntimeError("Nie znaleziono Codex CLI — zainstaluj go albo ustaw worker.codex_exe")
     home = au.codex_home(account)
     env["CODEX_HOME"] = str(home)
-    # approval_policy=never: bez pytań o zgodę (exec i tak by je odrzucał); granice wyznacza piaskownica folderu
+    # approval_policy=never: bez pytań o zgodę (exec i tak by je odrzucał); granice wyznacza piaskownica folderu,
+    # a w kontenerze sam kontener (piaskownica Codexa nie działa pod domyślnym seccomp Dockera i odcina sieć)
+    sandbox = "danger-full-access" if IN_CONTAINER else "workspace-write"
     extra = windows_sandbox(home)
     if resume and session:
         return [exe, "exec", "resume", session, "--json", "-c", 'approval_policy="never"',
-                "-c", 'sandbox_mode="workspace-write"', *extra, "-o", str(last_msg), "-"], env
-    return [exe, "exec", "--json", "-C", str(path), "-s", "workspace-write", "-c", 'approval_policy="never"',
+                "-c", f'sandbox_mode="{sandbox}"', *extra, "-o", str(last_msg), "-"], env
+    return [exe, "exec", "--json", "-C", str(path), "-s", sandbox, "-c", 'approval_policy="never"',
             *extra, "-o", str(last_msg), "-"], env
 
 
@@ -715,9 +727,20 @@ def status() -> int:
     return 0
 
 
+def loop(config_path: Path) -> int:
+    """Tryb kontenera: zamiast harmonogramu Windows — sprawdzenie co POLL_S, bez końca."""
+    log_line(f"start pętli w kontenerze ({socket.gethostname()})")
+    while True:
+        try:
+            tick(au.load_config(config_path))
+        except Exception as exc:  # noqa: BLE001
+            log_line(f"błąd pętli: {exc}")
+        time.sleep(POLL_S)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="AIGateway-X — lokalny agent na abonamentach")
-    p.add_argument("command", choices=["tick", "status", "install", "uninstall"])
+    p.add_argument("command", choices=["tick", "loop", "status", "install", "uninstall"])
     p.add_argument("--config", default=str(au.CONFIG_PATH))
     args = p.parse_args(argv)
     if args.command == "install":
@@ -726,6 +749,8 @@ def main(argv: list[str] | None = None) -> int:
         return uninstall()
     if args.command == "status":
         return status()
+    if args.command == "loop":
+        return loop(Path(args.config))
     return tick(au.load_config(Path(args.config)))
 
 

@@ -1,0 +1,37 @@
+# Lokalny agent AGX w Dockerze (na Twoim komputerze, nie na serwerze). Instrukcja: agent-docker/README.md
+#   docker compose -f docker-compose.agent.yml up -d --build
+services:
+  agx-agent:
+    build:
+      context: .
+      dockerfile: agent-docker/Dockerfile
+    image: agx-agent:local
+    container_name: agx-agent
+    hostname: agx-docker
+    restart: unless-stopped
+    environment:
+      CLAUDE_CONFIG_DIR: /home/node/.claude   # cała konfiguracja Claude Code w wolumenie
+      GIT_AUTHOR_NAME: agx-agent
+      GIT_AUTHOR_EMAIL: agx-agent@localhost
+      GIT_COMMITTER_NAME: agx-agent
+      GIT_COMMITTER_EMAIL: agx-agent@localhost
+    volumes:
+      # klucz agx_ i adres bramki — tylko do odczytu
+      - ${USERPROFILE}/.agx-usage/config.json:/home/node/.agx-usage/config.json:ro
+      # logi sesji widoczne w Windows
+      - ${USERPROFILE}/.agx-usage/worker-docker:/home/node/.agx-usage/worker
+      # repozytoria aplikacji — te same foldery co dotąd
+      - ${USERPROFILE}/Documents/AGX/apps:/home/node/Documents/AGX/apps
+      # osobne logowania CLI w kontenerze (nie współdzielą tokenów z Windows)
+      - agx-claude:/home/node/.claude
+      - agx-codex:/home/node/.codex
+      - agx-codex-business:/home/node/.codex-business
+      # pamięć podręczna Go / npm między sesjami
+      - agx-go:/home/node/go
+      - agx-npm:/home/node/.npm
+volumes:
+  agx-claude:
+  agx-codex:
+  agx-codex-business:
+  agx-go:
+  agx-npm:

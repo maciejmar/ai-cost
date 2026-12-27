@@ -210,3 +210,25 @@ def test_codex_gets_windows_sandbox_only_without_own_setting(tmp_path, monkeypat
 
 def test_clip_drops_nul_and_lone_surrogates():
     assert w.clip("a\x00b\ud800c", 10) == "ab?c"
+
+
+def test_container_mode_widens_tools_and_sandbox(tmp_path, monkeypatch):
+    monkeypatch.setattr(w, "IN_CONTAINER", True)
+    build = {**CTX, "task": {**CTX["task"], "kind": "build"}}
+    cmd, _ = w.agent_command(build, tmp_path, {"key": "claude-pro"}, {"claude_exe": "claude"}, tmp_path / "l.txt")
+    allowed = cmd[cmd.index("--allowedTools") + 1:]
+    assert "Bash" in allowed and "Bash(git push:*)" in cmd[cmd.index("--disallowedTools") + 1:]
+    cmd, _ = w.agent_command({**build, "product": "codex"}, tmp_path,
+                             {"key": "chatgpt-plus", "type": "codex", "home": str(tmp_path)},
+                             {"codex_exe": "codex"}, tmp_path / "l.txt")
+    assert cmd[cmd.index("-s") + 1] == "danger-full-access"
+    assert "kontenerze Docker" in w.build_prompt(CTX, 30)
+
+
+def test_host_mode_keeps_folder_sandbox(tmp_path):
+    assert not w.IN_CONTAINER
+    cmd, _ = w.agent_command({**CTX, "product": "codex"}, tmp_path,
+                             {"key": "chatgpt-plus", "type": "codex", "home": str(tmp_path)},
+                             {"codex_exe": "codex"}, tmp_path / "l.txt")
+    assert cmd[cmd.index("-s") + 1] == "workspace-write"
+    assert "kontenerze Docker" not in w.build_prompt(CTX, 30)
