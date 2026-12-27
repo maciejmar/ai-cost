@@ -29,5 +29,5 @@ RUN if [ "$AGX_UID" != 1000 ] || [ "$AGX_GID" != 1000 ]; then \
 COPY gateway/app/collector/agx_usage.py gateway/app/collector/agx_worker.py /opt/agx/
 USER node
 WORKDIR /home/node
-RUN mkdir -p .agx-usage/worker .claude .codex .codex-business Documents/AGX/apps go
+RUN mkdir -p .agx-usage/worker .claude .codex .codex-business .npm Documents/AGX/apps go
 CMD ["python3", "/opt/agx/agx_worker.py", "loop"]
