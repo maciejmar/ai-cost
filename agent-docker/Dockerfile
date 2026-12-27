@@ -19,6 +19,13 @@ ENV PATH=/usr/local/go/bin:/home/node/go/bin:$PATH \
     DISABLE_AUTOUPDATER=1 \
     PYTHONUNBUFFERED=1
 
+# na serwerze UID/GID = użytkownik właściciela (np. deploy), żeby pliki w apps/ należały do niego
+ARG AGX_UID=1000
+ARG AGX_GID=1000
+RUN if [ "$AGX_UID" != 1000 ] || [ "$AGX_GID" != 1000 ]; then \
+      groupmod -g "$AGX_GID" node && usermod -u "$AGX_UID" -g "$AGX_GID" node && chown -R node:node /home/node; \
+    fi
+
 COPY gateway/app/collector/agx_usage.py gateway/app/collector/agx_worker.py /opt/agx/
 USER node
 WORKDIR /home/node

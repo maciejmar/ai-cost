@@ -1,10 +1,13 @@
-# Lokalny agent AGX w Dockerze (na Twoim komputerze, nie na serwerze). Instrukcja: agent-docker/README.md
+# Agent AGX w Dockerze — na serwerze (AGX_CONFIG/AGX_APPS/AGX_LOGS w .env obok) albo na komputerze. Instrukcja: agent-docker/README.md
 #   docker compose -f docker-compose.agent.yml up -d --build
 services:
   agx-agent:
     build:
       context: .
       dockerfile: agent-docker/Dockerfile
+      args:
+        AGX_UID: "${AGX_UID:-1000}"
+        AGX_GID: "${AGX_GID:-1000}"
     image: agx-agent:local
     container_name: agx-agent
     hostname: agx-docker
@@ -20,11 +23,11 @@ services:
       GIT_COMMITTER_EMAIL: agx-agent@localhost
     volumes:
       # klucz agx_ i adres bramki — tylko do odczytu
-      - ${USERPROFILE:-${HOME}}/.agx-usage/config.json:/home/node/.agx-usage/config.json:ro
+      - ${AGX_CONFIG:-${USERPROFILE:-${HOME}}/.agx-usage/config.json}:/home/node/.agx-usage/config.json:ro
       # logi sesji widoczne w Windows
-      - ${USERPROFILE:-${HOME}}/.agx-usage/worker-docker:/home/node/.agx-usage/worker
+      - ${AGX_LOGS:-${USERPROFILE:-${HOME}}/.agx-usage/worker-docker}:/home/node/.agx-usage/worker
       # repozytoria aplikacji — te same foldery co dotąd
-      - ${USERPROFILE:-${HOME}}/Documents/AGX/apps:/home/node/Documents/AGX/apps
+      - ${AGX_APPS:-${USERPROFILE:-${HOME}}/Documents/AGX/apps}:/home/node/Documents/AGX/apps
       # osobne logowania CLI w kontenerze (nie współdzielą tokenów z Windows)
       - agx-claude:/home/node/.claude
       - agx-codex:/home/node/.codex

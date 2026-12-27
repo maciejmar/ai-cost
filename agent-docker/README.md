@@ -7,7 +7,14 @@ przez SSH i nie używa Dockera. W kontenerze nie ma Twoich kluczy do GitHuba ani
 
 Repozytoria aplikacji to te same foldery co wcześniej: `Documents\AGX\apps\APP-xx`.
 
-## Pierwsze uruchomienie (PowerShell, z folderu repozytorium)
+## Na serwerze (Linux)
+
+Katalog `~/agx-agent`: `config.json` (klucz agx_, prawa 644 w katalogu 700), `apps/` (repozytoria),
+`logs/`, `src/` (ten plik compose, `agent-docker/`, skrypty workera) oraz `src/.env` z
+`AGX_UID`/`AGX_GID` (= `id -u`/`id -g`) i ścieżkami `AGX_CONFIG`, `AGX_APPS`, `AGX_LOGS`.
+Polecenia jak niżej, uruchamiane w `~/agx-agent/src`. Limity: `AGX_CPUS` (2), `AGX_MEM` (4g).
+
+## Pierwsze uruchomienie na komputerze (PowerShell, z folderu repozytorium)
 
 1. Wyłącz agenta z harmonogramu Windows, żeby nie działały dwa naraz:
    `python $HOME\.agx-usage\agx_worker.py uninstall`
