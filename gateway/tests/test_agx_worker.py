@@ -232,3 +232,21 @@ def test_host_mode_keeps_folder_sandbox(tmp_path):
                              {"codex_exe": "codex"}, tmp_path / "l.txt")
     assert cmd[cmd.index("-s") + 1] == "workspace-write"
     assert "kontenerze Docker" not in w.build_prompt(CTX, 30)
+
+
+def test_final_text_never_returns_raw_json(tmp_path):
+    log = tmp_path / "r.log"
+    log.write_text('{"type":"assistant","message":{"content":[{"type":"text","text":"Zbudowane, testy dalej."}]}}\n'
+                   '{"type":"system","subtype":"permission_denied","message":"denied"}\n', encoding="utf-8")
+    assert w.final_text("claude", log, tmp_path / "x") == "Zbudowane, testy dalej."
+    log.write_text('{"type":"system","subtype":"permission_denied"}\n', encoding="utf-8")
+    assert w.final_text("claude", log, tmp_path / "x") == w.NO_SUMMARY
+    assert w.final_text("codex", log, tmp_path / "x") == w.NO_SUMMARY
+
+
+def test_container_allows_local_curl_but_not_push(tmp_path, monkeypatch):
+    monkeypatch.setattr(w, "IN_CONTAINER", True)
+    build = {**CTX, "task": {**CTX["task"], "kind": "build"}}
+    cmd, _ = w.agent_command(build, tmp_path, {"key": "claude-pro"}, {"claude_exe": "claude"}, tmp_path / "l.txt")
+    denied = cmd[cmd.index("--disallowedTools") + 1:cmd.index("--allowedTools")]
+    assert "Bash(curl:*)" not in denied and "Bash(git push:*)" in denied and "Bash(ssh:*)" in denied

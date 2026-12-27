@@ -72,6 +72,8 @@ zamiast zgłaszać brak narzędzi. Nadal: bez git push, bez wdrożeń, bez łąc
 DENIED_TOOLS = ["Bash(git push:*)", "Bash(git remote:*)", "Bash(ssh:*)", "Bash(scp:*)", "Bash(docker:*)",
                 "Bash(curl:*)", "Bash(wget:*)"]
 
+NET_TOOLS = ["Bash(curl:*)", "Bash(wget:*)"]
+
 RULES_MD = """# Zasady dla agentów AI (AGX)
 
 - Pracujesz wyłącznie w tym folderze. Nie wykonuj `git push`, nie zmieniaj zdalnych repozytoriów, nie wdrażaj,
@@ -421,11 +423,13 @@ def agent_command(ctx: dict, path: Path, account: dict, worker_cfg: dict, last_m
             raise RuntimeError("Nie znaleziono Claude Code CLI (`claude`) — zainstaluj go albo ustaw worker.claude_exe")
         build = ["Bash"] if IN_CONTAINER else BUILD_TOOLS
         tools = READ_TOOLS + WEB_TOOLS + (build if ctx["task"]["kind"] in ("build", "test", "review") else [])
+        # w kontenerze curl/wget służą do testów aplikacji uruchomionej lokalnie (http://127.0.0.1:…)
+        denied = [d for d in DENIED_TOOLS if d not in NET_TOOLS] if IN_CONTAINER else DENIED_TOOLS
         if account.get("home") and au.expand(account["home"]) != Path.home() / ".claude":
             env["CLAUDE_CONFIG_DIR"] = str(au.expand(account["home"]))
         sess = (["--resume" if resume else "--session-id", session] if session else [])
         return [exe, "-p", *sess, "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk",
-                "--disallowedTools", *DENIED_TOOLS, "--allowedTools", *tools], env
+                "--disallowedTools", *denied, "--allowedTools", *tools], env
     exe = au.codex_executable(worker_cfg.get("codex_exe"))
     if not exe:
         raise RuntimeError("Nie znaleziono Codex CLI — zainstaluj go albo ustaw worker.codex_exe")
@@ -522,6 +526,24 @@ def run_turn(cmd: list[str], env: dict, path: Path, prompt: str, log_path: Path,
     return out
 
 
+NO_SUMMARY = "Krok agenta zakończył się bez podsumowania — stan prac w NOTES.md, szczegóły w logu sesji."
+
+
+def last_assistant(raw: str) -> str:
+    """Ostatnia wypowiedź agenta ze strumienia Claude (gdy brak zdarzenia `result`) — nigdy surowy JSON."""
+    for line in reversed(raw.strip().splitlines()):
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if obj.get("type") == "assistant":
+            parts = [c.get("text", "") for c in (obj.get("message") or {}).get("content") or []
+                     if isinstance(c, dict) and c.get("type") == "text"]
+            if any(p.strip() for p in parts):
+                return "\n".join(parts).strip()
+    return ""
+
+
 def final_text(product: str, log_path: Path, last_msg: Path) -> str:
     raw = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
     if product == "claude":
@@ -534,8 +556,8 @@ def final_text(product: str, log_path: Path, last_msg: Path) -> str:
                     continue
                 if obj.get("type") == "result" or "type" not in obj:
                     return str(obj.get("result") or "")
-        return raw[-3000:]
-    return last_msg.read_text(encoding="utf-8", errors="replace") if last_msg.exists() else raw[-3000:]
+        return last_assistant(raw) or NO_SUMMARY
+    return last_msg.read_text(encoding="utf-8", errors="replace") if last_msg.exists() else NO_SUMMARY
 
 
 def converse(ctx: dict, path: Path, account: dict, worker_cfg: dict, prompt: str, live: Live,
@@ -552,6 +574,8 @@ def converse(ctx: dict, path: Path, account: dict, worker_cfg: dict, prompt: str
             last_msg.unlink()
         r = run_turn(cmd, env, path, prompt, log_path, product, live)
         first, code, why = False, r["code"], r["why"]
+        if not r["text"] and not why:
+            log_line(f"krok {ctx['run_id']} bez odpowiedzi agenta (kod wyjścia {code})")
         session = session or r["session"]
         text = r["text"] or (final_text(product, log_path, last_msg) if why == "" else text)
         if why == "interrupt" and session:
