@@ -206,3 +206,7 @@ def test_codex_gets_windows_sandbox_only_without_own_setting(tmp_path, monkeypat
     assert w.windows_sandbox(tmp_path) == ["-c", 'windows.sandbox="unelevated"']
     (tmp_path / "config.toml").write_text('model = "x"\n\n[windows]\nsandbox = "elevated"\n', encoding="utf-8")
     assert w.windows_sandbox(tmp_path) == []
+
+
+def test_clip_drops_nul_and_lone_surrogates():
+    assert w.clip("a\x00b\ud800c", 10) == "ab?c"

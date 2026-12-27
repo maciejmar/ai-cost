@@ -124,3 +124,8 @@ def test_chat_extends_deadline_with_cap():
     assert worker.extended_deadline(NOW + timedelta(hours=2), start, NOW) == NOW + timedelta(hours=2)
     late = NOW - timedelta(hours=3, minutes=50)
     assert worker.extended_deadline(NOW, late, NOW) == late + timedelta(hours=4)
+
+
+def test_pg_text_strips_what_postgres_rejects():
+    assert worker.pg_text("x\x00y\udfffz", 300) == "xy?z"
+    assert worker.pg_text("abcdef", 3) == "abc"

@@ -264,7 +264,7 @@ Jego kolejne wiadomości traktuj jak polecenia w ramach tego zadania (te same za
 # ─── Podgląd na żywo i rozmowa (opcjonalne, włączane w dashboardzie) ─────
 
 def clip(text, n: int) -> str:
-    text = str(text or "").strip()
+    text = str(text or "").replace("\x00", "").encode("utf-8", "replace").decode("utf-8").strip()
     return text if len(text) <= n else text[:n] + "…"
 
 

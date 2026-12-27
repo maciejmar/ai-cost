@@ -250,6 +250,11 @@ async def claim(user_id, accounts: list[str], host: str, now: datetime | None = 
 
 # ─── Podgląd na żywo i rozmowa ────────────────────────────────────────────
 
+def pg_text(text: str, n: int) -> str:
+    """Postgres TEXT nie przyjmie bajtu NUL ani samotnych surogatów (np. z wyjścia narzędzi na plikach binarnych)."""
+    return str(text or "").replace("\x00", "").encode("utf-8", "replace").decode("utf-8")[:n]
+
+
 async def live_sync(user_id, run_id, events: list[dict], phase: str | None, now: datetime | None = None) -> dict | None:
     """Wykonawca dosyła przebieg sesji i odbiera wiadomości właściciela (oraz prośbę o zakończenie)."""
     now = now or datetime.now(timezone.utc)
@@ -261,7 +266,8 @@ async def live_sync(user_id, run_id, events: list[dict], phase: str | None, now:
     if events:
         await db.pool().executemany(
             "INSERT INTO gw_worker_events (run_id, kind, title, body, created_at) VALUES ($1, $2, $3, $4, $5)",
-            [(run_id, e["kind"], e.get("title", "")[:300], e.get("body", "")[:8000], now) for e in events])
+            [(run_id, e["kind"], pg_text(e.get("title", ""), 300), pg_text(e.get("body", ""), 8000), now)
+             for e in events])
     if phase:
         await db.pool().execute("UPDATE gw_worker_runs SET phase = $2 WHERE id = $1", run_id, phase)
     msgs = await db.pool().fetch(
