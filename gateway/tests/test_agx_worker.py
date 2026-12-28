@@ -250,3 +250,13 @@ def test_container_allows_local_curl_but_not_push(tmp_path, monkeypatch):
     cmd, _ = w.agent_command(build, tmp_path, {"key": "claude-pro"}, {"claude_exe": "claude"}, tmp_path / "l.txt")
     denied = cmd[cmd.index("--disallowedTools") + 1:cmd.index("--allowedTools")]
     assert "Bash(curl:*)" not in denied and "Bash(git push:*)" in denied and "Bash(ssh:*)" in denied
+
+
+def test_prepare_ignores_crlf_only_spec_difference(tmp_path):
+    ctx = {**CTX, "idea": {**CTX["idea"]}}
+    path, _ = w.prepare(ctx, tmp_path)
+    (path / "SPEC.md").write_bytes(CTX["spec"]["markdown"].replace("\n", "\r\n").encode())
+    w.git(path, "config", "core.autocrlf", "input")
+    w.git(path, "add", "-A")
+    w.git(path, "commit", "-m", "crlf", check=False)
+    assert w.prepare(ctx, tmp_path)[0] == path

@@ -220,10 +220,12 @@ def prepare(ctx: dict, apps_dir: Path) -> tuple[Path, str]:
     spec = ctx.get("spec")
     if spec and spec.get("markdown"):
         target = path / "SPEC.md"
-        if not target.exists() or target.read_text(encoding="utf-8") != spec["markdown"]:
+        lf = lambda t: t.replace("\r\n", "\n")  # noqa: E731 — kopie robocze z Windows mają CRLF
+        if not target.exists() or lf(target.read_text(encoding="utf-8")) != lf(spec["markdown"]):
             target.write_text(spec["markdown"], encoding="utf-8")
             git(path, "add", "SPEC.md")
-            git(path, "commit", "-m", f"agx: specyfikacja z dashboardu ({spec.get('status')})")
+            if git(path, "diff", "--cached", "--name-only"):   # git może nie widzieć różnicy (np. same końce linii)
+                git(path, "commit", "-m", f"agx: specyfikacja z dashboardu ({spec.get('status')})")
     return path, branch
 
 
