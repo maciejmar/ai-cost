@@ -67,7 +67,9 @@ IN_CONTAINER = os.environ.get("AGX_CONTAINER") == "1"
 CONTAINER_NOTE = """
 Działasz w kontenerze Docker AGX (Linux, bash) z Go, Node.js i Pythonem. Możesz pobierać zależności z rejestrów
 pakietów (npm install, go mod download, go install, pip install) i uruchamiać testy oraz budowanie — rób to,
-zamiast zgłaszać brak narzędzi. Nadal: bez git push, bez wdrożeń, bez łączenia z serwerami aplikacji.
+zamiast zgłaszać brak narzędzi. Interfejs sprawdzaj w przeglądarce: Playwright z Chromium (bez okna) jest
+zainstalowany globalnie (`npx playwright …` albo skrypt Node z `require("playwright")`); zrzuty ekranu zapisuj
+w `docs/screenshots/`. Nadal: bez git push, bez wdrożeń, bez łączenia z serwerami aplikacji.
 """
 DENIED_TOOLS = ["Bash(git push:*)", "Bash(git remote:*)", "Bash(ssh:*)", "Bash(scp:*)", "Bash(docker:*)",
                 "Bash(curl:*)", "Bash(wget:*)"]

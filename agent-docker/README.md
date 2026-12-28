@@ -1,6 +1,6 @@
 # Agent AGX w Dockerze
 
-Agent (worker) działa w kontenerze na Twoim komputerze. W obrazie są Go, Node.js 22, Python 3,
+Agent (worker) działa w kontenerze na Twoim komputerze. W obrazie są Go, Node.js 22, Python 3, Playwright z Chromium (testy interfejsu),
 Claude Code i Codex CLI. Agent może instalować zależności projektu (`npm install`, `go mod download`,
 `go install`, `pip install`) i uruchamiać testy. Nie robi `git push`, nie zmienia remote, nie łączy się
 przez SSH i nie używa Dockera. W kontenerze nie ma Twoich kluczy do GitHuba ani do serwerów.

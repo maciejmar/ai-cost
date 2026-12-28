@@ -7,7 +7,10 @@ COPY --from=go /usr/local/go /usr/local/go
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-pip python3-venv ripgrep jq less \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g @anthropic-ai/claude-code @openai/codex \
+ && npm install -g @anthropic-ai/claude-code @openai/codex playwright \
+ # Chromium (bez okna) do testów interfejsu przez agenta; wspólny katalog, żeby użytkownik node go widział
+ && PLAYWRIGHT_BROWSERS_PATH=/ms-playwright playwright install --with-deps chromium \
+ && chmod -R a+rX /ms-playwright \
  && npm cache clean --force \
  # repozytoria są montowane z Windows: inny właściciel plików i końce linii CRLF z kopii roboczej
  && git config --system safe.directory '*' \
@@ -16,6 +19,8 @@ RUN apt-get update \
 ENV PATH=/usr/local/go/bin:/home/node/go/bin:$PATH \
     GOTOOLCHAIN=auto \
     AGX_CONTAINER=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    NODE_PATH=/usr/local/lib/node_modules \
     DISABLE_AUTOUPDATER=1 \
     PYTHONUNBUFFERED=1
 
