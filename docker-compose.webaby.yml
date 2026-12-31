@@ -75,13 +75,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    # Od razu jako redis (uid 999): entrypoint pomija wtedy `find … chown`, które
+    # jako root bez CAP_DAC_* nie wchodzi do appendonlydir i wywraca start (pętla restartów).
+    user: redis
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    cap_add:            # entrypoint przełącza się z root na użytkownika redis
-      - SETUID
-      - SETGID
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
