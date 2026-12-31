@@ -321,10 +321,12 @@ export type AppSpec = {
   feedback: string;
   updated_at: string;
 };
+export type SpecJob = { state: "running"; started_at: string } | { state: "error"; error: string };
 export type IdeaCard = {
   idea: Omit<AppIdea, "tasks" | "spec_status">;
   tasks: IdeaTask[];
   spec: AppSpec | null;
+  spec_job: SpecJob | null;
   source: BacklogSource | null;
 };
 export type Assessment = Pick<AppIdea, "category" | "ai_native" | "market_score" | "rationale" | "audience" | "mvp_size" | "notes">;

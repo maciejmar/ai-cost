@@ -1,9 +1,12 @@
 """Backlog pomysłów (Google Sheets) — dashboard App design: połączenie, synchronizacja, import ocen."""
 from __future__ import annotations
 
+import asyncio
+import json
 from datetime import datetime, timezone
 from typing import Literal
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -217,7 +220,8 @@ def _idea_out(i: dict) -> dict:
 async def idea_card(idea_key: str, user: dict = Depends(current_user)):
     idea = await _idea(user["id"], idea_key)
     return {"idea": _idea_out(idea), "tasks": await _tasks(user["id"], idea_key),
-            "spec": await _spec(user["id"], idea_key), "source": await _source(user["id"])}
+            "spec": await _spec(user["id"], idea_key), "spec_job": await _spec_job(user["id"], idea_key),
+            "source": await _source(user["id"])}
 
 
 @router.put("/ideas/{idea_key}/spec")
@@ -245,32 +249,78 @@ async def spec_status(idea_key: str, body: SpecStatusIn, user: dict = Depends(cu
     return await _spec(user["id"], idea_key)
 
 
-@router.post("/ideas/{idea_key}/spec/generate")
+SPEC_JOB_TTL = 900                     # s — po tym czasie „generuję…” wygasa nawet po padnięciu procesu
+_spec_tasks: set[asyncio.Task] = set()  # referencje, żeby GC nie zebrał zadań w tle
+log = structlog.get_logger().bind(service="gateway", component="spec")
+
+
+def _job_key(user_id, idea_key: str) -> str:
+    return f"specgen:{user_id}:{idea_key}"
+
+
+async def _spec_job(user_id, idea_key: str) -> dict | None:
+    """Stan generowania w tle (wspólny dla wszystkich procesów bramki). Błąd jest zwracany raz i znika."""
+    try:
+        r = db.redis()
+        raw = await r.get(_job_key(user_id, idea_key))
+        if not raw:
+            return None
+        job = json.loads(raw)
+        if job.get("state") == "error":
+            await r.delete(_job_key(user_id, idea_key))
+        return job
+    except Exception:                    # bez Redisa karta i tak ma się otworzyć
+        log.warning("spec_job_read_failed", exc_info=True)
+        return None
+
+
+async def _run_spec_generation(user_id, idea_key: str, idea: dict, current: dict | None, feedback: str) -> None:
+    key = _job_key(user_id, idea_key)
+    try:
+        text, model = await ai_assist.complete(
+            user_id, ai_assist.SPEC_SYSTEM,
+            ai_assist.spec_prompt(idea, await _tasks(user_id, idea_key), feedback, current["markdown"] if current else ""),
+            max_tokens=6000,
+        )
+        md = ai_assist.clean_markdown(text)
+        if len(md) < 200:
+            raise ai_assist.AIError("Model zwrócił zbyt krótką specyfikację — spróbuj ponownie")
+        await db.pool().execute(
+            """INSERT INTO gw_app_specs (user_id, idea_key, markdown, status, source, model) VALUES ($1, $2, $3, 'draft', 'ai', $4)
+               ON CONFLICT (user_id, idea_key) DO UPDATE SET markdown = EXCLUDED.markdown, status = 'draft', source = 'ai',
+                   model = EXCLUDED.model, feedback = '', updated_at = NOW()""",
+            user_id, idea_key, md, model,
+        )
+        await db.redis().delete(key)
+    except Exception as exc:
+        msg = str(exc) if isinstance(exc, ai_assist.AIError) else "Nie udało się wygenerować specyfikacji — spróbuj ponownie"
+        if not isinstance(exc, ai_assist.AIError):
+            log.exception("spec_generation_failed", idea=idea_key)
+        try:
+            await db.redis().set(key, json.dumps({"state": "error", "error": msg}), ex=SPEC_JOB_TTL)
+        except Exception:
+            log.warning("spec_job_write_failed", exc_info=True)
+
+
+@router.post("/ideas/{idea_key}/spec/generate", status_code=202)
 async def generate_spec(idea_key: str, user: dict = Depends(current_user)):
-    """Propozycja specyfikacji od AI (przez routing bramki). Przy statusie „do poprawy” uwzględnia uwagi."""
+    """Propozycja specyfikacji od AI w tle (trwa dłużej niż limit proxy). Karta pokazuje postęp w `spec_job`."""
     idea = await _idea(user["id"], idea_key)
     current = await _spec(user["id"], idea_key)
     if current and current["status"] == "accepted":
         raise HTTPException(409, "Specyfikacja jest zaakceptowana — najpierw zmień jej status")
     feedback = current["feedback"] if current and current["status"] == "rejected" else ""
-    try:
-        text, model = await ai_assist.complete(
-            user["id"], ai_assist.SPEC_SYSTEM,
-            ai_assist.spec_prompt(idea, await _tasks(user["id"], idea_key), feedback, current["markdown"] if current else ""),
-            max_tokens=6000,
-        )
-    except ai_assist.AIError as exc:
-        raise HTTPException(502, str(exc)) from None
-    md = ai_assist.clean_markdown(text)
-    if len(md) < 200:
-        raise HTTPException(502, "Model zwrócił zbyt krótką specyfikację — spróbuj ponownie")
-    await db.pool().execute(
-        """INSERT INTO gw_app_specs (user_id, idea_key, markdown, status, source, model) VALUES ($1, $2, $3, 'draft', 'ai', $4)
-           ON CONFLICT (user_id, idea_key) DO UPDATE SET markdown = EXCLUDED.markdown, status = 'draft', source = 'ai',
-               model = EXCLUDED.model, feedback = '', updated_at = NOW()""",
-        user["id"], idea_key, md, model,
-    )
-    return await _spec(user["id"], idea_key)
+    job = {"state": "running", "started_at": datetime.now(timezone.utc).isoformat()}
+    key = _job_key(user["id"], idea_key)
+    r = db.redis()
+    raw = await r.get(key)
+    if raw and json.loads(raw).get("state") == "running":
+        return {"spec_job": json.loads(raw)}          # już się generuje — bez drugiego płatnego wywołania
+    await r.set(key, json.dumps(job), ex=SPEC_JOB_TTL)
+    task = asyncio.create_task(_run_spec_generation(user["id"], idea_key, idea, current, feedback))
+    _spec_tasks.add(task)
+    task.add_done_callback(_spec_tasks.discard)
+    return {"spec_job": job}
 
 
 class AgentStartIn(BaseModel):

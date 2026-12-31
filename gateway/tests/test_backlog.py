@@ -487,3 +487,104 @@ async def test_agent_start_needs_accepted_spec_and_idle_agent(monkeypatch):
     assert (await agent_call(monkeypatch, AgentPool(spec_status="draft"))).status_code == 409
     busy = AgentPool(tasks=[{"id": "t1", "project": "APP-77 · X", "status": "in_progress"}])
     assert (await agent_call(monkeypatch, busy)).status_code == 409
+
+
+# ─── Specyfikacja AI generowana w tle ─────────────────────────────────────
+
+class MemRedis:
+    def __init__(self):
+        self.data = {}
+
+    async def get(self, k):
+        return self.data.get(k)
+
+    async def set(self, k, v, ex=None):
+        self.data[k] = v
+
+    async def delete(self, k):
+        self.data.pop(k, None)
+
+
+def spec_app(monkeypatch, complete, spec_row=None):
+    import asyncio
+    from datetime import datetime, timezone
+    from app import ai_assist
+    idea = {"user_id": "user-1", "idea_key": "APP-78", "row_no": 3, "title": "Parkingi", "description": "D",
+            "status": "", "category": "", "ai_native": False, "market_score": None, "rationale": "",
+            "audience": "", "mvp_size": "", "target_server": "", "notes": "", "synced_at": datetime.now(timezone.utc)}
+    saved = []
+
+    class Pool:
+        async def fetchrow(self, sql, *a):
+            if "gw_app_ideas" in sql:
+                return idea
+            if "gw_app_specs" in sql:
+                return saved[-1] if saved else spec_row
+            return None
+
+        async def fetch(self, sql, *a):
+            return []
+
+        async def execute(self, sql, *a):
+            saved.append({"markdown": a[2], "status": "draft", "source": "ai", "model": a[3], "feedback": "",
+                          "updated_at": datetime.now(timezone.utc)})
+            return "INSERT 0 1"
+
+    redis = MemRedis()
+    monkeypatch.setattr(db, "pool", lambda: Pool())
+    monkeypatch.setattr(db, "redis", lambda: redis)
+    monkeypatch.setattr(ai_assist, "complete", complete)
+    monkeypatch.setattr(backlog_router, "_source", lambda uid: asyncio.sleep(0))
+    app = FastAPI()
+    app.include_router(backlog_router.router)
+    app.dependency_overrides[current_user] = lambda: {"id": "user-1", "role": "admin"}
+    return app, saved, redis
+
+
+async def drain():
+    import asyncio
+    while backlog_router._spec_tasks:
+        await asyncio.gather(*list(backlog_router._spec_tasks))
+
+
+@pytest.mark.asyncio
+async def test_spec_generate_returns_at_once_and_card_shows_result_when_done(monkeypatch):
+    import asyncio
+    gate = asyncio.Event()
+    calls = []
+
+    async def complete(user_id, system, prompt, max_tokens=2000):
+        calls.append(prompt)
+        await gate.wait()
+        return "# Specyfikacja APP-78\n\n" + "treść " * 80, "model-x"
+
+    app, saved, _ = spec_app(monkeypatch, complete)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        g = await c.post("/api/backlog/ideas/APP-78/spec/generate")
+        assert g.status_code == 202 and g.json()["spec_job"]["state"] == "running"
+        await asyncio.sleep(0)
+        again = await c.post("/api/backlog/ideas/APP-78/spec/generate")   # drugi klik nie płaci drugi raz
+        card = (await c.get("/api/backlog/ideas/APP-78")).json()
+        assert card["spec_job"]["state"] == "running" and card["spec"] is None
+        gate.set()
+        await drain()
+        card = (await c.get("/api/backlog/ideas/APP-78")).json()
+    assert again.status_code == 202 and len(calls) == 1
+    assert card["spec_job"] is None and card["spec"]["model"] == "model-x" and saved
+
+
+@pytest.mark.asyncio
+async def test_spec_generate_error_is_shown_once(monkeypatch):
+    from app import ai_assist
+
+    async def complete(user_id, system, prompt, max_tokens=2000):
+        raise ai_assist.AIError("Żaden model nie odpowiedział: x")
+
+    app, saved, _ = spec_app(monkeypatch, complete)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        await c.post("/api/backlog/ideas/APP-78/spec/generate")
+        await drain()
+        first = (await c.get("/api/backlog/ideas/APP-78")).json()
+        second = (await c.get("/api/backlog/ideas/APP-78")).json()
+    assert first["spec_job"] == {"state": "error", "error": "Żaden model nie odpowiedział: x"}
+    assert second["spec_job"] is None and not saved

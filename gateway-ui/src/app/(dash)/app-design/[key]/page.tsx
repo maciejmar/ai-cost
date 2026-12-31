@@ -58,15 +58,31 @@ export default function IdeaPage() {
 
   const load = useCallback(async () => {
     try {
-      setCard(await api<IdeaCard>(base));
+      const c = await api<IdeaCard>(base);
+      setCard(c);
+      if (c.spec_job?.state === "error") setError(c.spec_job.error);
+      return c;
     } catch (e) {
       setError((e as Error).message);
+      return null;
     }
   }, [base]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // Generowanie specyfikacji trwa w tle (1–3 min) — strona sama dociąga wynik, bez odświeżania
+  const generating = card?.spec_job?.state === "running";
+  useEffect(() => {
+    if (!generating) return;
+    const t = setInterval(async () => {
+      const c = await load();
+      if (c && !c.spec_job && c.spec)
+        setNotice("AI przygotowało nową wersję specyfikacji — przejrzyj i zaakceptuj albo odeślij do poprawy");
+    }, 3000);
+    return () => clearInterval(t);
+  }, [generating, load]);
 
   const run = async (label: string, fn: () => Promise<string | void>) => {
     setBusy(label);
@@ -92,7 +108,7 @@ export default function IdeaPage() {
   const generate = () =>
     run("generate", async () => {
       await api(`${base}/spec/generate`, { method: "POST" });
-      return "AI przygotowało nową wersję specyfikacji — przejrzyj i zaakceptuj albo odeślij do poprawy";
+      return "AI pisze specyfikację (zwykle 1–3 min) — pojawi się tu sama";
     });
 
   const save = (markdown: string, msg: string) =>
@@ -144,6 +160,7 @@ export default function IdeaPage() {
 
   const idea = card?.idea;
   const spec = card?.spec ?? null;
+  const specBusy = generating ? "generate" : busy; // przyciski specyfikacji zablokowane, póki AI pisze
   const CatIcon = categoryIcon(idea?.category || idea?.title || "");
 
   return (
@@ -241,9 +258,15 @@ export default function IdeaPage() {
                 </div>
               ) : spec ? (
                 <>
+                  {generating && (
+                    <p className="mx-5 mt-4 flex items-center gap-2 rounded-lg px-3 py-2 text-sm ad-glow" style={{ background: "var(--ad-raised)" }}>
+                      <MagicWand weight="duotone" size={16} className="animate-pulse" style={{ color: "var(--ad-accent)" }} />
+                      AI pisze nową wersję specyfikacji — podmieni się tu sama.
+                    </p>
+                  )}
                   <SpecActions
                     spec={spec}
-                    busy={busy}
+                    busy={specBusy}
                     feedback={feedback}
                     setFeedback={setFeedback}
                     onAccept={() => setStatus("accepted")}
@@ -256,7 +279,7 @@ export default function IdeaPage() {
                   </div>
                 </>
               ) : (
-                <EmptySpec busy={busy} onGenerate={generate} onUpload={() => upload.current?.click()} onWrite={() => { setEditing(starter(idea.idea_key, idea.title)); setPreview(false); }} />
+                <EmptySpec busy={specBusy} onGenerate={generate} onUpload={() => upload.current?.click()} onWrite={() => { setEditing(starter(idea.idea_key, idea.title)); setPreview(false); }} />
               )}
             </section>
 
@@ -456,7 +479,7 @@ function SpecActions({
 
 function EmptySpec({ busy, onGenerate, onUpload, onWrite }: { busy: string | null; onGenerate: () => void; onUpload: () => void; onWrite: () => void }) {
   const options = [
-    { icon: MagicWand, title: "Wygeneruj propozycję AI", body: "Pełna specyfikacja MVP z 11 sekcji na podstawie opisu, oceny i zadań. Kilkanaście groszy z klucza API.", action: onGenerate, primary: true, label: busy === "generate" ? "Generuję… (do minuty)" : "Generuj" },
+    { icon: MagicWand, title: "Wygeneruj propozycję AI", body: "Pełna specyfikacja MVP z 11 sekcji na podstawie opisu, oceny i zadań. Kilkanaście groszy z klucza API.", action: onGenerate, primary: true, label: busy === "generate" ? "Generuję… (1–3 min)" : "Generuj" },
     { icon: UploadSimple, title: "Wgraj własny plik .md", body: "Masz już specyfikację? Wgraj ją — stanie się szkicem do akceptacji.", action: onUpload, label: "Wybierz plik" },
     { icon: PencilSimple, title: "Napisz od zera", body: "Edytor Markdown z podglądem i szablonem sekcji.", action: onWrite, label: "Otwórz edytor" },
   ];
